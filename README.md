@@ -1,0 +1,28 @@
+# Basket
+
+Everything you need to get, in one fun list that lives only on your phone: toiletries, groceries, the kids' weekend meals, school lunches, snacks, clothes, and detailing supplies.
+
+No accounts and no servers. Your list is saved in this browser on this phone (IndexedDB with a localStorage copy). Nothing is sent anywhere.
+
+## What it does
+
+- **Quick add:** type what you need in the bar at the bottom. Basket guesses the section (shampoo goes to Toiletries, microfiber towels to Detailing, goldfish to Snacks) and you can tap another one. It remembers when you move something.
+  - `2 milk` or `milk x2` sets how many.
+  - `face wash!` puts it on the Don't forget note.
+  - `clay bar $25` notes about what it costs, and the header adds it up.
+  - Commas add several at once: `eggs, bread, bananas`.
+- **Buy again:** things you've put away come back as one-tap chips when you start typing.
+- **Sections:** Groceries, Snacks, School lunches, Toiletries, Home & cleaning, Clothes, Kids' stuff, Detailing and Other, each on its own notepad page. Empty ones tuck away as small chips. Rename, recolor, reorder or add your own in More > Sections. Detailing things are due in 2 weeks by default.
+- **Check off:** tap a line and it gets crossed out, then drops into the basket up top. Hold a line to edit it (how many, section, need-by day, don't forget, note, price).
+- **The basket:** tap it to see what you've got. Put it all away clears them and teaches Buy again.
+- **Meals:** the next 8 days, with school lunch and dinner on weekdays, snacks on Friday, and breakfast, lunch, dinner and snacks on the weekend. Tap a spot, pick a meal or an idea, and what's missing goes on your list, tagged with the day. Every meal you plan is saved for one tap next time.
+- **Shop:** a shopping trip view with big lines, a progress bar and the stops you're making. Send the list as text from there.
+- **Look:** pull down or tap the small tab at the top for day and night (hold for auto), themes (Paper bag, Legal pad, Market, Fresh mint, each with a night version), Simple mode and sound. Sounds are low, soft and warm.
+
+## Hosting
+
+GitHub Pages, from the `main` branch, root folder. It works offline once it's opened, and it updates itself: every release bumps `VERSION` in `sw.js` and `app.js`, and the phone switches to the new version the next time the app is opened.
+
+## Install on iPhone
+
+Open the site in Safari, tap Share, then **Add to Home Screen**. Use that icon from then on: Safari and the Home Screen app keep separate storage on iPhone. Save a backup file now and then from More.
