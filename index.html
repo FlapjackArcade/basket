@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Basket</title>
+<meta name="description" content="Everything you need to get, in one fun list that lives only on your phone.">
+<meta name="theme-color" content="#7b5531">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Basket">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="th-kraft lt">
+<div id="app">
+  <button class="shelf-tab" id="shelfTab" aria-label="Look and sound"><i></i></button>
+  <header class="top">
+    <div class="hello-wrap">
+      <div class="hello" id="hello">Basket</div>
+      <div class="sub" id="sub"></div>
+    </div>
+    <button class="basket" id="basketBtn" aria-label="In the basket">
+      <span class="bk-ico">🧺</span><span class="bk-n" id="basketN">0</span>
+    </button>
+  </header>
+
+  <main id="main">
+    <section class="view active" id="view-list">
+      <div id="pinned"></div>
+      <div id="secList"></div>
+      <div id="empties"></div>
+    </section>
+    <section class="view" id="view-meals">
+      <div id="mealsBody"></div>
+    </section>
+    <section class="view" id="view-shop">
+      <div id="shopBody"></div>
+    </section>
+    <section class="view" id="view-more">
+      <div id="moreBody"></div>
+    </section>
+  </main>
+
+  <div class="adder" id="adder">
+    <div class="ad-panel" id="adPanel"></div>
+    <div class="ad-row">
+      <button type="button" class="ad-pin" id="adPin" aria-label="Don't forget">📌</button>
+      <input id="adIn" type="text" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="enter" placeholder="Need something?" aria-label="Add something you need">
+      <button type="button" class="ad-go" id="adGo" aria-label="Add">＋</button>
+    </div>
+  </div>
+
+  <nav class="tabs" id="tabs">
+    <button data-view="list" class="on"><span class="ti">🧺</span><span>List</span></button>
+    <button data-view="meals"><span class="ti">🍳</span><span>Meals</span></button>
+    <button data-view="shop"><span class="ti">🛍️</span><span>Shop</span></button>
+    <button data-view="more"><span class="ti">⚙️</span><span>More</span></button>
+  </nav>
+</div>
+
+<div id="sheetWrap" class="sheet-wrap" aria-hidden="true">
+  <div class="sheet-bg" id="sheetBg"></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+</div>
+
+<div id="shelf" class="shelf hidden" aria-hidden="true">
+  <div class="shelf-bg" id="shelfBg"></div>
+  <div class="shelf-panel" id="shelfPanel" role="dialog" aria-label="Look and sound"></div>
+</div>
+
+<div id="fx" class="fx"></div>
+<canvas id="confetti" class="confetti"></canvas>
+<div id="toast" class="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
