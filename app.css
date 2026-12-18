@@ -158,6 +158,25 @@ body.typing .adder{bottom:0;padding-bottom:max(8px,var(--sb))}
 .aisle .ck{width:28px;height:28px}
 .shop-foot{margin-top:8px}
 
+/* Flapjack Core budget handoff */
+.fc-launch,.fc-head,.fc-line{display:flex;align-items:center;gap:10px;min-height:46px}
+.fc-launch,.fc-head{justify-content:space-between;font-weight:800}
+.fc-launch{width:100%;border-top:1px dashed var(--rule);padding:4px 2px 0;text-align:left}
+.fc-launch small{font-size:13px;color:var(--ink2)}
+.fc-slip{background:var(--paper);border:2px dashed var(--rule);border-radius:14px;padding:12px;font-variant-numeric:tabular-nums}
+.fc-slip .tr-top{flex-wrap:wrap;column-gap:12px;overflow-wrap:anywhere}
+.fc-slip .small{margin-top:4px}
+#fcThrough{min-width:0;max-width:100%;min-height:46px}
+#fcPlan .btn:disabled{opacity:.55;box-shadow:none;cursor:default}
+#fcDetails summary,#fcToggle{min-height:44px;padding:10px 0;font-size:15px;font-weight:800;text-decoration:underline;cursor:pointer}
+#fcManual{display:block;width:100%;font-size:16px;line-height:1.35;border-radius:12px;padding:10px;border:1px solid var(--rule);background:var(--paper);color:var(--pen);resize:vertical;overflow-wrap:anywhere}
+.fc-head{border-bottom:1px solid var(--rule);margin-top:12px}
+.fc-line{border-bottom:1px solid var(--rule);padding:8px 0;cursor:pointer}
+.fc-line input{flex:none;width:22px;height:22px;margin:0;accent-color:var(--accent)}
+.fc-line span{flex:1;min-width:0;overflow-wrap:anywhere}
+.fc-line b{max-width:44%;font-size:14px;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+body.night #fcThrough{color-scheme:dark}
+
 /* ---------- meals ---------- */
 .meals-top{display:flex;justify-content:space-between;align-items:baseline;margin:0 4px 12px}
 .meals-top b{font-family:var(--hand);font-weight:400;font-size:24px}

@@ -2,7 +2,7 @@
    No accounts, no servers. Data stays in this browser (IndexedDB with a localStorage copy). */
 (() => {
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0-core.1';
 const STORE_KEY = 'basket-state';
 const DB_NAME = 'basket-app';
 
@@ -113,6 +113,10 @@ function normalize(o) {
     at:+i.at || Date.now(), done:!!i.done, doneAt:+i.doneAt || 0, meal:i.meal && i.meal.d ? {d:i.meal.d, s:i.meal.s} : null}));
   ['hist', 'learn', 'plan', 'lib'].forEach(k => { if (!S2[k] || typeof S2[k] !== 'object' || Array.isArray(S2[k])) S2[k] = {}; });
   if (!Array.isArray(S2.settings.shopSkip)) S2.settings.shopSkip = [];
+  const src = S2.fcSource;
+  S2.fcSource = src && typeof src.planId === 'string' && /^[a-z0-9]{8,48}$/.test(src.planId) &&
+    Number.isSafeInteger(src.revision) && src.revision > 0
+    ? {planId:src.planId, revision:src.revision} : null;
   /* meal plans older than a week drop off; saved meals stay */
   const old = addDays(today(), -7);
   Object.keys(S2.plan).forEach(d => { if (d < old) delete S2.plan[d]; });
@@ -666,6 +670,8 @@ function renderShop() {
       <div class="tr-top"><b>${got === all && all ? 'Everything is in the cart!' : 'Shopping trip'}</b><span>${got} of ${all}</span></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
       ${withItems.length > 1 ? `<div class="ad-l">Stops on this trip</div><div class="chips stops">${withItems.map(s => `<button type="button" class="chip${skip.has(s.id) ? '' : ' on'}" data-stop="${s.id}" style="--c:${s.color}">${s.emoji} ${esc(s.name)}</button>`).join('')}</div>` : ''}
+      ${openItems().length ? '<button type="button" class="fc-launch" data-a="estimate"><span>✉️ Budget estimate</span><small>Envelopes ›</small></button>' : ''}
+      ${S.fcSource && got ? '<p class="small">After checkout, record what you paid in Envelopes and close or update the estimate there.</p>' : ''}
     </div>
     ${groups || `<p class="muted center">Turn on a stop above to see its list.</p>`}
     <div class="shop-foot">
@@ -690,8 +696,115 @@ $('#view-shop').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.stop) { const k = b.dataset.stop, sk = S.settings.shopSkip, i = sk.indexOf(k); if (i >= 0) sk.splice(i, 1); else sk.push(k); save(); sfx('tap'); renderShop(); return; }
   if (b.dataset.a === 'away') { doPutAway(); return; }
+  if (b.dataset.a === 'estimate') { budgetEstimate(); return; }
   if (b.dataset.a === 'share') shareList();
 });
+
+/* Flapjack Core 0.1. Only selected quantities and prices reach the summary builder.
+   Copy and Download share a revision until the date or selection changes. */
+function budgetEstimate() {
+  if (!window.FlapjackCore?.makeEstimate) { toast('Open More and check for an update first.'); return; }
+  const open = openItems(), got = doneItems().length;
+  if (!open.length) { toast('Nothing left to estimate.'); return; }
+  const rows = [], planId = S.fcSource?.planId || uid();
+  const groups = S.secs.map(s => {
+    const list = sortItems(open.filter(i => i.sec === s.id));
+    if (!list.length) return '';
+    const selected = ['grocery','lunch','snacks'].includes(s.id) && !S.settings.shopSkip.includes(s.id);
+    return `<h3>${esc(s.emoji)} ${esc(s.name)}</h3>` + list.map(i => {
+      rows.push(i);
+      return `<label class="fc-line"><input class="fc-pick" type="checkbox" ${selected ? 'checked' : ''}>
+        <span>${esc(i.name)}${i.qty > 1 ? ` × ${i.qty}` : ''}</span>
+        <b>${i.est ? fmt(i.est * i.qty) : 'No price'}</b></label>`;
+    }).join('');
+  }).join('');
+  const sh = openSheet(`<h2>Budget estimate</h2>
+    <div id="fcPlan">
+      <div class="fc-slip" aria-live="polite">
+        <div class="tr-top"><b id="fcAmount"></b><span id="fcCount"></span></div>
+        <div id="fcPrices" class="small"></div>
+      </div>
+      ${got ? `<p class="small"><b>${got} checked off and excluded.</b> Uncheck anything you still need to pay for before sharing.</p>` : ''}
+      <label class="field"><span>Estimate valid through</span>
+        <input type="date" required id="fcThrough" min="${today()}" max="${addDays(today(),31)}" value="${addDays(today(),7)}"></label>
+      <p class="small">Pick items below. Envelopes gets totals, counts, dates and an anonymous plan reference. Names and notes stay here.</p>
+      <button class="btn" type="button" id="fcCopy">Copy for Envelopes</button>
+      <button class="btn ghost" type="button" id="fcDownload">Save estimate file</button>
+      <p id="fcStatus" class="small" role="status"></p>
+      <details id="fcDetails" hidden><summary>Copy the text by hand</summary>
+        <textarea readonly id="fcManual" rows="5" spellcheck="false" aria-label="Estimate text to paste into Envelopes"></textarea>
+      </details>
+      <div class="fc-head"><b>Include in this trip</b><button type="button" id="fcToggle"></button></div>
+      ${groups}
+    </div>`);
+  const panel = $('#fcPlan', sh), picks = $$('.fc-pick', panel), through = $('#fcThrough', panel);
+  const copy = $('#fcCopy', panel), download = $('#fcDownload', panel), toggle = $('#fcToggle', panel);
+  const details = $('#fcDetails', panel), manual = $('#fcManual', panel), status = $('#fcStatus', panel);
+  let packet = null;
+  function build() {
+    if (!through.value || through.value < today() || through.value > addDays(today(),31) || !through.validity.valid)
+      throw new Error('Choose a date from today through the next 31 days.');
+    const items = rows.filter((i, n) => picks[n].checked && !i.done).map(({qty, est}) => ({qty, est}));
+    if (!items.length) throw new Error('Choose at least one item below.');
+    return window.FlapjackCore.makeEstimate({planId, revision:(S.fcSource?.revision || 0) + 1, through:through.value, items});
+  }
+  function preview() {
+    packet = null; manual.value = ''; details.hidden = true; details.open = false;
+    const n = picks.filter(p => p.checked).length;
+    toggle.textContent = n === picks.length ? 'Clear all' : 'Select all';
+    $('#fcCount', panel).textContent = `${n} of ${rows.length} selected`;
+    try {
+      const estimate = build();
+      $('#fcAmount', panel).textContent = (estimate.missing ? 'At least ' : 'About ') + fmt(estimate.amountCents);
+      $('#fcPrices', panel).textContent = estimate.missing
+        ? `${estimate.missing} missing ${estimate.missing === 1 ? 'price' : 'prices'}. Hold an item in Shop to set its price.` : 'Every selected item has a price.';
+      status.textContent = 'Import in Envelopes to replace the last estimate. Send a new one whenever your list changes.';
+      copy.disabled = download.disabled = false;
+    } catch (error) {
+      $('#fcAmount', panel).textContent = 'Check trip';
+      $('#fcPrices', panel).textContent = error.message;
+      status.textContent = ''; copy.disabled = download.disabled = true;
+    }
+  }
+  function manualCopy(text) {
+    if (!panel.isConnected || !sheetOpen || manual.value !== text) return;
+    status.textContent = 'Select and copy the full text below, then paste it in Envelopes.';
+    details.open = true; manual.focus(); manual.select(); manual.setSelectionRange(0, text.length);
+  }
+  function send(asFile) {
+    let fresh;
+    try { fresh = build(); } catch (error) { preview(); return; }
+    if (!packet) {
+      packet = fresh;
+      S.fcSource = {planId, revision:packet.revision};
+      S.updatedAt = Date.now(); saveNow();
+    }
+    const text = JSON.stringify(packet);
+    manual.value = text; details.hidden = false; details.open = false;
+    try {
+      if (asFile) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([text], {type:'application/json'}));
+        a.download = `basket-estimate-${today()}-r${packet.revision}.json`;
+        document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 3000);
+        status.textContent = 'Open the saved estimate in Envelopes.';
+      } else {
+        navigator.clipboard.writeText(text).then(() => {
+          if (manual.value === text) status.textContent = 'Copied. Paste the estimate in Envelopes.';
+        }).catch(() => manualCopy(text));
+      }
+    } catch (e) { manualCopy(text); }
+  }
+  sh.onclick = null;
+  panel.addEventListener('change', preview);
+  through.addEventListener('input', preview);
+  toggle.onclick = () => { const all = picks.every(p => p.checked); picks.forEach(p => { p.checked = !all; }); preview(); };
+  copy.onclick = () => send(false);
+  download.onclick = () => send(true);
+  preview();
+}
+
 function listText() {
   const open = openItems();
   return S.secs.map(s => {
@@ -923,7 +1036,11 @@ async function readBackup(file) {
     const j = JSON.parse(await file.text());
     const st = j && j.app === 'basket' ? j.state : j;
     if (!st || !Array.isArray(st.items)) throw new Error('not a backup');
-    S = normalize(st); await saveNow(); applyLook(); renderAll(); sfx('done'); toast('Restored ✨');
+    const restored = normalize(st);
+    // Restoring an older list on the same device must not rewind exported revisions.
+    if (S.fcSource && (S.fcSource.planId !== restored.fcSource?.planId || S.fcSource.revision > restored.fcSource.revision))
+      restored.fcSource = S.fcSource;
+    S = restored; await saveNow(); applyLook(); renderAll(); sfx('done'); toast('Restored ✨');
   } catch (e) { sfx('error'); toast("That file isn't a Basket backup"); }
 }
 function eraseSheet() {
