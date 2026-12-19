@@ -2,7 +2,7 @@
    No accounts, no servers. Data stays in this browser (IndexedDB with a localStorage copy). */
 (() => {
 'use strict';
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const STORE_KEY = 'basket-state';
 const DB_NAME = 'basket-app';
 
@@ -367,6 +367,7 @@ function setDone(id, on) {
 function removeItem(id) { const i = S.items.findIndex(x => x.id === id); if (i < 0) return null; const [it] = S.items.splice(i, 1); save(); return it; }
 function putAway(ids = null) {
   const list = doneItems().filter(i => !ids || ids.includes(i.id));
+  list.forEach(gotForMeals);
   list.forEach(it => {
     const k = keyOf(it.name), h = S.hist[k] || {name:it.name, sec:it.sec, n:0, last:0};
     h.name = it.name; h.sec = it.sec; h.n++; h.last = Date.now(); if (it.est) h.est = it.est; S.hist[k] = h;
@@ -1048,11 +1049,37 @@ const IDEAS = {
   snacks:[['Movie night', 'popcorn, juice boxes'], ['Fruit and crackers', 'apples, crackers, string cheese'], ['Trail mix', 'trail mix']],
 };
 const slotLabel = (d, slot) => `${DAYS[dow(d)]} ${SLOTS[slot][0].toLowerCase()}`;
+/* where each ingredient stands. Only "have" (you said so), "got" (in the basket or put away) count as covered.
+   "get" is any open row with that name, even one that was on the list before the meal.
+   "check" is unknown: never added, or its row was deleted. Unknown is never called all set. */
+const keyList = a => Array.isArray(a) ? a.filter(x => typeof x === 'string') : [];
+function ingState(m, ing) {
+  const k = keyOf(ing); if (!k) return 'check';
+  if (keyList(m.have).includes(k)) return 'have';
+  if (openByKey(k)) return 'get';
+  if (S.items.some(i => i.done && keyOf(i.name) === k) || keyList(m.got).includes(k)) return 'got';
+  return 'check';
+}
 function mealStatus(d, slot) {
   const m = S.plan[d]?.[slot]; if (!m) return null;
-  const mine = S.items.filter(i => i.meal && i.meal.d === d && i.meal.s === slot);
-  const open = mine.filter(i => !i.done).length;
-  return {m, open, total:mine.length};
+  const ings = Array.isArray(m.ings) ? m.ings : [];
+  const st = ings.map(x => ingState(m, x));
+  const get = st.filter(x => x === 'get').length, check = st.filter(x => x === 'check').length;
+  return {m, open:get, get, check, total:ings.length, set:!!ings.length && !get && !check};
+}
+function mealLine(st) {
+  if (!st.total) return '';
+  if (st.get) return `🛒 ${st.get} to get${st.check ? ` · ${st.check} to check` : ''}`;
+  if (st.check) return `❔ ${st.check} to check`;
+  return '✓ all set';
+}
+/* a bought row counts for its own meal; an untagged row counts for every planned meal that lists it */
+function gotForMeals(it) {
+  const k = keyOf(it.name); if (!k) return;
+  const mark = m => { if (!m || !Array.isArray(m.ings) || !m.ings.some(x => keyOf(x) === k)) return; const g = keyList(m.got); if (!g.includes(k)) m.got = g.concat(k); };
+  if (it.meal) { mark(S.plan[it.meal.d]?.[it.meal.s]); return; }
+  const t = today();
+  Object.keys(S.plan).filter(d => d >= t).forEach(d => Object.values(S.plan[d] || {}).forEach(mark));
 }
 function renderMeals() {
   const t = today();
@@ -1066,7 +1093,7 @@ function renderMeals() {
         const st = mealStatus(d, s);
         return `<button type="button" class="slot${st ? ' set' : ''}" data-d="${d}" data-s="${s}">
           <span class="sl-k">${SLOTS[s][1]} ${SLOTS[s][0]}</span>
-          ${st ? `<span class="sl-m">${esc(st.m.name)}</span><span class="sl-st${st.open ? '' : ' ok'}">${st.total ? (st.open ? `🛒 ${st.open} to get` : '✓ all set') : ''}</span>` : `<span class="sl-plus">＋</span>`}
+          ${st ? `<span class="sl-m">${esc(st.m.name)}</span><span class="sl-st${st.set ? ' ok' : ''}">${mealLine(st)}</span>` : `<span class="sl-plus">＋</span>`}
         </button>`;
       }).join('')}</div></div>`;
   }).join('');
@@ -1078,6 +1105,7 @@ function libFor(slot) {
 function mealSheet(d, slot) {
   const cur = S.plan[d]?.[slot];
   let ings = cur ? cur.ings.slice() : [];
+  const have = new Set(cur ? keyList(cur.have) : []);
   let addToList = true;
   const saved = libFor(slot);
   const savedKeys = new Set(saved.map(m => keyOf(m.name)));
@@ -1094,9 +1122,10 @@ function mealSheet(d, slot) {
     ${cur ? `<button type="button" class="btn ghost red" data-a="clear">Clear this meal</button>` : ''}`);
   const drawIngs = () => {
     $('#ingList', sh).innerHTML = ings.length ? `<div class="ings">${ings.map((n, i) => {
-      const k = keyOf(n), on = openByKey(k), inBk = S.items.some(x => x.done && keyOf(x.name) === k);
-      return `<div class="ing"><span>${esc(n)}</span><small>${on ? 'on the list' : inBk ? 'in the basket' : ''}</small><button type="button" data-rm="${i}" aria-label="Remove">✕</button></div>`;
-    }).join('')}</div>` : `<p class="muted small">Add what you'll need. Pick a meal above to fill this in.</p>`;
+      const k = keyOf(n), st = ingState({have:[...have], got:cur ? cur.got : []}, n);
+      const label = st === 'have' ? 'have it' : st === 'get' ? 'on the list' : st === 'got' ? (S.items.some(x => x.done && keyOf(x.name) === k) ? 'in the basket' : 'got it') : '';
+      return `<div class="ing${st === 'have' ? ' have' : ''}"><span>${esc(n)}</span><small>${label}</small><button type="button" class="ing-have${have.has(k) ? ' on' : ''}" data-have="${i}" aria-pressed="${have.has(k)}">Have it</button><button type="button" data-rm="${i}" aria-label="Remove">✕</button></div>`;
+    }).join('')}</div><p class="muted small">Tap Have it for anything already at home, so it isn't added.</p>` : `<p class="muted small">Add what you'll need. Pick a meal above to fill this in.</p>`;
   };
   drawIngs();
   const addIng = () => {
@@ -1108,6 +1137,7 @@ function mealSheet(d, slot) {
   sh.onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.rm != null) { ings.splice(+b.dataset.rm, 1); drawIngs(); sfx('flap'); return; }
+    if (b.dataset.have != null) { const k = keyOf(ings[+b.dataset.have]); if (have.has(k)) have.delete(k); else have.add(k); drawIngs(); sfx('tap'); return; }
     if (b.dataset.lib) { const m = S.lib[b.dataset.lib]; if (m) { $('#mName', sh).value = m.name; ings = m.ings.slice(); drawIngs(); sfx('paper'); $$('.chip', sh).forEach(x => x.classList.toggle('on', x === b)); } return; }
     if (b.dataset.idea) { $('#mName', sh).value = b.dataset.idea; ings = b.dataset.ings.split(/\s*,\s*/).map(cap1); drawIngs(); sfx('paper'); $$('.chip', sh).forEach(x => x.classList.toggle('on', x === b)); return; }
     if (b.id === 'mAdd') { addToList = !addToList; b.classList.toggle('on', addToList); sfx('tap'); return; }
@@ -1118,26 +1148,43 @@ function mealSheet(d, slot) {
       if ($('#ingIn', sh).value.trim()) addIng();
       const name = cap1($('#mName', sh).value.trim());
       if (!name) { cls($('#mName', sh), 'shake', 500); sfx('error'); $('#mName', sh).focus(); return; }
-      planMeal(d, slot, name, ings, addToList).then(n => {
+      planMeal(d, slot, name, ings, addToList, [...have]).then(n => {
         closeSheet().then(() => {
           renderMeals(); renderHeader();
           const el = $(`.slot[data-d="${d}"][data-s="${slot}"]`);
           if (el) { reward(el, false); if (n) { const to = center($('#tabs [data-view="list"]')); ings.slice(0, 5).forEach((x, i) => slip(center(el), to, x, {delay:i * 80, dur:560})); } }
-          toast(n ? `Planned. ${n} thing${n === 1 ? '' : 's'} added to your list` : 'Planned', 2400);
+          const st = mealStatus(d, slot), reused = lastPlan.reused;
+          toast(n ? `Planned. ${n} thing${n === 1 ? '' : 's'} added to your list${reused ? `, ${reused} already on it` : ''}`
+            : reused ? `Planned. ${reused} already on your list` : st && st.check ? `Planned. ${st.check} to check` : 'Planned', 2600);
         });
       });
     }
   };
 }
-async function planMeal(d, slot, name, ings, addToList = true) {
-  (S.plan[d] = S.plan[d] || {})[slot] = {name, ings:ings.slice(0, 30), at:Date.now()};
+let lastPlan = {added:0, reused:0, skipped:0};
+async function planMeal(d, slot, name, ings, addToList = true, have = null) {
+  ings = ings.slice(0, 30);
+  const keys = new Set(ings.map(keyOf).filter(Boolean)), old = S.plan[d]?.[slot];
+  const sameMeal = old && keyOf(old.name) === keyOf(name);
+  const m = {name, ings, at:Date.now()};
+  const h = (have ? have.map(keyOf) : sameMeal ? keyList(old.have) : []).filter(k => keys.has(k));
+  const g = sameMeal ? keyList(old.got).filter(k => keys.has(k)) : [];
+  if (h.length) m.have = [...new Set(h)];
+  if (g.length) m.got = g;
+  (S.plan[d] = S.plan[d] || {})[slot] = m;
   const k = keyOf(name), prev = S.lib[k];
-  S.lib[k] = {name, ings:ings.slice(0, 30), slot, n:(prev?.n || 0) + 1, last:Date.now()};
-  let n = 0;
+  S.lib[k] = {name, ings, slot, n:(prev?.n || 0) + 1, last:Date.now()};
+  /* rows this meal added earlier for things no longer in it stay on the list, just not tied to the meal */
+  S.items.forEach(i => { if (i.meal && i.meal.d === d && i.meal.s === slot && !keys.has(keyOf(i.name))) i.meal = null; });
+  let n = 0, reused = 0, skipped = 0;
   if (addToList) for (const ing of ings) {
+    const st = ingState(m, ing);
+    if (st === 'get') { reused++; continue; }            /* already an open row: count it, don't add a twin or change it */
+    if (st === 'have' || st === 'got') { skipped++; continue; }  /* at home, in the basket, or bought for this meal */
     const r = addItem({name:ing, sec:S.learn[keyOf(ing)] || slotSec(slot), note:`for ${shortDay(d)} ${SLOTS[slot][0].toLowerCase()}`, meal:{d, s:slot}, due:d});
     if (r && !r.dup) n++;
   }
+  lastPlan = {added:n, reused, skipped};
   save();
   return n;
 }
@@ -1371,5 +1418,5 @@ function closeShelf() {
 })();
 
 // tiny hook for tests
-window.__basket = {get S() { return S; }, set S(v) { S = v; }, parseEntry, guessSec, addItem, setDone, removeItem, putAway, buyAgain, planMeal, normalize, listText, renderAll, setView, checkOff, commitAdd, parsePasteList, previewPaste, addPasted, pasteBox, applyLook, openShelf, closeShelf, VERSION};
+window.__basket = {get S() { return S; }, set S(v) { S = v; }, parseEntry, guessSec, addItem, setDone, removeItem, putAway, buyAgain, planMeal, mealStatus, mealLine, get lastPlan() { return lastPlan; }, normalize, listText, renderAll, setView, checkOff, commitAdd, parsePasteList, previewPaste, addPasted, pasteBox, applyLook, openShelf, closeShelf, VERSION};
 })();
