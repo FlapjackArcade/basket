@@ -11,6 +11,8 @@ No accounts and no servers. Your list is saved in this browser on this phone (In
   - `face wash!` puts it on the Don't forget note.
   - `clay bar $25` notes about what it costs, and the header adds it up.
   - Commas add several at once: `eggs, bread, bananas`.
+  - Amounts stay with the thing: `2 lb ground beef`, `1/2 gal milk` or `a dozen eggs` is one line with the amount next to it (lb, oz, kg, g, gal, dozen, qt, pt, L, ml). The same amount twice adds up.
+  - Paste a list (one thing per line, like a copy from Morning Prep) and Basket shows each line as its own item to confirm first. Untick what you don't want, repeats are merged, things already on the list are left as they are unless you tick them, and one Undo puts everything back. If pasting into the bar doesn't come through on a phone, tap **Paste a list** for a bigger box.
 - **Buy again:** things you've put away come back as one-tap chips when you start typing.
 - **Sections:** Groceries, Snacks, School lunches, Toiletries, Home & cleaning, Clothes, Kids' stuff, Detailing and Other, each on its own notepad page. Empty ones tuck away as small chips. Rename, recolor, reorder or add your own in More > Sections. Detailing things are due in 2 weeks by default.
 - **Check off:** tap a line and it gets crossed out, then drops into the basket up top. Hold a line to edit it (how many, section, need-by day, don't forget, note, price).
