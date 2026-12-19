@@ -2,7 +2,7 @@
    No accounts, no servers. Data stays in this browser (IndexedDB with a localStorage copy). */
 (() => {
 'use strict';
-const VERSION = '1.1.0-core.1';
+const VERSION = '1.2.0';
 const STORE_KEY = 'basket-state';
 const DB_NAME = 'basket-app';
 
@@ -286,34 +286,77 @@ function toast(msg, ms = 2600, act) {
 }
 
 /* ---------------- list changes ---------------- */
-/* "2 milk", "milk x2", "shampoo!" (don't forget), "towels $12" (about how much) */
+/* amounts with a unit stay with the thing: "2 lb ground beef" is one Ground beef, 2 lb (kept in its note) */
+const UNITS = {lb:'lb', lbs:'lb', pound:'lb', pounds:'lb', oz:'oz', ounce:'oz', ounces:'oz', kg:'kg', kgs:'kg', kilo:'kg', kilos:'kg', kilogram:'kg', kilograms:'kg',
+  g:'g', gram:'g', grams:'g', gal:'gal', gals:'gal', gallon:'gal', gallons:'gal', dozen:'dozen', doz:'dozen', qt:'qt', quart:'qt', quarts:'qt', pt:'pt', pint:'pt', pints:'pt',
+  l:'L', liter:'L', liters:'L', litre:'L', litres:'L', ml:'ml'};
+const U_RE = '(' + Object.keys(UNITS).sort((a, b) => b.length - a.length).join('|') + ')';
+const N_RE = '(\\d+(?:\\.\\d+)?(?:\\s+\\d+\\/\\d+)?|\\d+\\/\\d+|½|¼|¾|an?)';
+const AMT_FRONT = new RegExp(`^${N_RE}\\s*${U_RE}\\.?(?:\\s+of)?\\s+(.+)$`, 'i');
+const AMT_BACK = new RegExp(`^(.+?)[\\s,(]+${N_RE}\\s*${U_RE}\\.?\\)?$`, 'i');
+const AMT_ONLY = new RegExp(`^${N_RE}\\s*${U_RE}\\.?$`, 'i');
+const amtText = (n, u) => `${/^an?$/i.test(n) ? '1' : n} ${UNITS[u.toLowerCase()]}`;
+function amtNum(a) {
+  const m = String(a || '').match(/^(\d+(?:\.\d+)?|\d+\/\d+|½|¼|¾) (lb|oz|kg|g|gal|dozen|qt|pt|L|ml)$/);
+  if (!m) return null;
+  const n = m[1] === '½' ? .5 : m[1] === '¼' ? .25 : m[1] === '¾' ? .75 : m[1].includes('/') ? m[1].split('/')[0] / m[1].split('/')[1] : +m[1];
+  return n > 0 && isFinite(n) ? {n, u:m[2]} : null;
+}
+/* same unit adds up ("1 lb" + "2 lb" = "3 lb"); anything else is kept side by side */
+function addAmt(a, b) {
+  if (!a) return b || ''; if (!b) return a;
+  const x = amtNum(a), y = amtNum(b);
+  if (x && y && x.u === y.u) return `${+(x.n + y.n).toFixed(2)} ${x.u}`;
+  return `${a} + ${b}`.slice(0, 60);
+}
+/* a list that says "ground beef, 2 lb": the bare amount belongs to the thing before it */
+function joinAmounts(list) {
+  const out = [];
+  for (const p of list) { if (!p.name && p.amt && out.length) out[out.length - 1].amt = addAmt(out[out.length - 1].amt, p.amt); else if (p.name) out.push(p); }
+  return out;
+}
+/* put an amount into a row's note without losing what was written there */
+function noteWithAmt(note, amt) {
+  if (!amt) return note || '';
+  if (!note) return amt;
+  if (amtNum(note)) return addAmt(note, amt);
+  return `${note}, ${amt}`.slice(0, 120);
+}
+/* "2 milk", "milk x2", "shampoo!" (don't forget), "towels $12" (about how much), "2 lb ground beef" (an amount) */
 function parseEntry(raw) {
   let s = String(raw || '').trim().replace(/\s+/g, ' ');
-  let qty = 1, pin = false, est = 0;
+  let qty = 1, pin = false, est = 0, amt = '';
   if (/^!|!$/.test(s)) { pin = true; s = s.replace(/^!+|!+$/g, '').trim(); }
   const money = s.match(/\$\s?(\d+(?:\.\d{1,2})?)/);
   if (money) { est = parseMoney(money[1]); s = s.replace(money[0], '').trim(); }
-  let m = s.match(/^(\d{1,2})\s*x?\s+(.+)$/i);
-  if (m) { qty = +m[1]; s = m[2]; }
-  else if ((m = s.match(/^(.+?)\s*(?:x\s*(\d{1,2})|\((\d{1,2})\))$/i))) { qty = +(m[2] || m[3]); s = m[1]; }
   s = s.replace(/^[-•*,\s]+|[,\s]+$/g, '');
-  return {name:cap1(s).slice(0, 80), qty:clamp(qty || 1, 1, 99), pin, est};
+  let m = s.match(AMT_ONLY);
+  if (m) return {name:'', qty:1, pin, est, amt:amtText(m[1], m[2])};
+  if ((m = s.match(AMT_FRONT))) { amt = amtText(m[1], m[2]); s = m[3]; }
+  else if ((m = s.match(/^dozen\s+(.+)$/i))) { amt = '1 dozen'; s = m[1]; }
+  m = s.match(/^(\d{1,2})\s*x?\s+(.+)$/i);
+  if (m && !AMT_FRONT.test(s)) { qty = +m[1]; s = m[2]; }
+  else if ((m = s.match(/^(.+?)\s*(?:x\s*(\d{1,2})|\((\d{1,2})\))$/i))) { qty = +(m[2] || m[3]); s = m[1]; }
+  if (!amt && (m = s.match(AMT_BACK))) { amt = amtText(m[2], m[3]); s = m[1]; }
+  s = s.replace(/^[-•*,\s]+|[,(\s]+$/g, '');
+  return {name:cap1(s).slice(0, 80), qty:clamp(qty || 1, 1, 99), pin, est, amt};
 }
 function dueFor(sec) { const d = secById(sec)?.due; return d ? addDays(today(), d) : ''; }
-function addItem({name, qty = 1, sec, pin = false, est = 0, due = null, note = '', meal = null}) {
+function addItem({name, qty = 1, sec, pin = false, est = 0, due = null, note = '', meal = null, amt = ''}) {
   name = String(name || '').trim(); if (!name) return null;
   const k = keyOf(name);
   const same = openByKey(k);
   if (same) {
-    /* already on the list: bump it instead of adding a twin */
-    if (qty > 1 || same.qty > 1) same.qty = clamp(same.qty + qty, 1, 99);
+    /* already on the list: bump it instead of adding a twin. An amount ("2 lb") adds to the note, not the count. */
+    if (amt) { same.note = noteWithAmt(same.note, amt); if (qty > 1) same.qty = clamp(same.qty + qty, 1, 99); }
+    else if (qty > 1 || same.qty > 1) same.qty = clamp(same.qty + qty, 1, 99);
     if (pin) same.pin = true;
     if (est && !same.est) same.est = est;
     if (note && !same.note) same.note = note;
     save(); return {item:same, dup:true};
   }
   sec = sec && secById(sec) ? sec : guessSec(name);
-  const it = {id:uid(), name:cap1(name), qty, sec, pin, due:due == null ? dueFor(sec) : due, note, est, at:Date.now(), done:false, doneAt:0, meal};
+  const it = {id:uid(), name:cap1(name), qty, sec, pin, due:due == null ? dueFor(sec) : due, note:noteWithAmt(note, amt).slice(0, 120), est, at:Date.now(), done:false, doneAt:0, meal};
   S.items.push(it); save();
   return {item:it, dup:false};
 }
@@ -476,19 +519,19 @@ function renderAdPanel() {
   const p = $('#adPanel');
   p.innerHTML = `${again.length ? `<div class="ad-l">${v ? 'Had it before' : 'Buy again'}</div><div class="chips again">${again.map(h => `<button type="button" class="chip ag" data-again="${esc(h.name)}">${secById(h.sec)?.emoji || '📦'} ${esc(h.name)}</button>`).join('')}</div>` : ''}
     ${v.trim() ? `<div class="ad-l">Goes in</div><div class="chips secs">${S.secs.map(s => `<button type="button" class="chip${s.id === cur ? ' on' : ''}" data-sec="${s.id}" style="--c:${s.color}">${s.emoji} ${esc(s.name)}</button>`).join('')}</div>` : ''}
-    ${!v.trim() && !again.length ? `<div class="ad-hint">Type what you need. <b>2 milk</b> sets how many, <b>!</b> means don't forget, <b>$12</b> is about what it costs. Commas add several at once.</div>` : ''}`;
+    ${!v.trim() && !again.length ? `<div class="ad-hint">Type what you need. <b>2 milk</b> sets how many, <b>!</b> means don't forget, <b>$12</b> is about what it costs. Commas or a pasted list add several at once.</div>` : ''}
+    ${!v.trim() ? `<div class="chips"><button type="button" class="chip" id="adPasteList">📋 Paste a list</button></div>` : ''}`;
   const on = $('.chips.secs .chip.on', p); if (on && !calm()) on.scrollIntoView({block:'nearest', inline:'center'});
   $('#adPin').classList.toggle('on', adPinned || parsed.pin);
 }
 function commitAdd() {
   const raw = adIn().value.trim(); if (!raw) { adIn().focus(); return; }
   const parts = raw.split(/\s*[,\n;]\s*/).filter(Boolean);
-  const added = [];
-  for (const part of parts) {
-    const p = parseEntry(part); if (!p.name) continue;
+  const added = [], before = batchMark();
+  for (const p of joinAmounts(parts.map(parseEntry))) {
     const sec = adSec || guessSec(p.name);
     if (adSec && adSec !== guessSec(p.name)) learnSec(p.name, adSec);
-    const r = addItem({name:p.name, qty:p.qty, sec, pin:p.pin || adPinned, est:p.est});
+    const r = addItem({name:p.name, qty:p.qty, sec, pin:p.pin || adPinned, est:p.est, amt:p.amt});
     if (r) added.push(r);
   }
   if (!added.length) return;
@@ -506,12 +549,180 @@ function commitAdd() {
     const s = secById(first.item.sec);
     toast(first.dup ? `${first.item.name} was already on the list${first.item.qty > 1 ? `, now ×${first.item.qty}` : ''}` : `Added to ${s.emoji} ${s.name}`, 2200,
       first.dup ? null : {label:'Undo', fn:() => { removeItem(first.item.id); renderAll(); }});
-  } else toast(`Added ${added.length} things`, 2200);
+  } else toast(`Added ${added.length} things`, 6000, {label:'Undo', fn:batchUndo(before)});
   const el = $(`#view-list .it[data-id="${first.item.id}"]`);
   if (el) { const r = el.getBoundingClientRect(); if (r.top < 60 || r.bottom > innerHeight - 200) el.scrollIntoView({block:'center', behavior:calm() ? 'auto' : 'smooth'}); }
 }
 function quickAddTo(sec) {
   setView('list'); adSec = sec; adIn().focus(); renderAdPanel();
+}
+/* ---------------- pasting a list ----------------
+   A pasted list (one thing per line, or commas) becomes separate items.
+   The add box is a single line, and phones join pasted lines into one,
+   so the paste is caught first and shown as a preview to confirm. */
+const PASTE_MAX = 60;
+const BULLET = /^(?:[-*+•·▪◦‣–—>]+|\[[ xX✓✔]?\]|[☐☑☒✓✔✗]|\(?\d{1,2}[.)](?=\s)|\(\d{1,2}\)(?=\s))\s*/;
+const VERB = /^(?:(?:we |i )?need to (?:buy|get|grab|pick up)|pick up|grab|buy)\s+(?=\S)/i;
+function secByHeading(h) {
+  const k = keyOf(h); if (!k) return null;
+  const s = S.secs.find(x => keyOf(x.name) === k || x.id === k || keyOf(x.name).replace(/s$/, '') === k.replace(/s$/, ''));
+  return s ? s.id : null;
+}
+/* text -> [{name, qty, pin, est, sec, key, times}] with in-paste repeats merged */
+function parsePasteList(text, {sec = null} = {}) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [], byKey = new Map();
+  let heading = null, cut = 0, parts = 0;
+  const cutNames = [];
+  for (let line of lines) {
+    line = line.replace(/[\u200b\ufeff]/g, '').trim();
+    if (!line) continue;
+    /* "Detailing:" or "## Snacks" sets the section for the lines under it */
+    const hm = line.match(/^#{1,6}\s+(.+?)\s*:?$/) || line.match(/^([^,;:$!]{1,30}):$/);
+    if (hm) { heading = secByHeading(hm[1].replace(/^[^\p{L}\p{N}]+/u, '')); continue; }
+    let lineSec = null, rest = line;
+    const inline = line.match(/^([^,;:$!]{1,30}):\s*(.+)$/);
+    if (inline && secByHeading(inline[1])) { lineSec = secByHeading(inline[1]); rest = inline[2]; }
+    rest = rest.replace(BULLET, '');
+    const found = joinAmounts(rest.split(/\s*(?:;|,(?!\d{3}\b))\s*/).map(part => parseEntry(part.replace(BULLET, '').replace(VERB, '').trim())));
+    for (const p of found) {
+      const k = keyOf(p.name); if (!k) continue;
+      parts++;
+      const have = byKey.get(k);
+      if (have) {
+        /* an amount adds to the amount; a plain repeat adds to the count */
+        if (p.amt) have.amt = addAmt(have.amt, p.amt); else have.qty = clamp(have.qty + p.qty, 1, 99);
+        if (p.amt && p.qty > 1) have.qty = clamp(have.qty + p.qty, 1, 99);
+        have.times++;
+        have.pin = have.pin || p.pin; if (!have.est && p.est) have.est = p.est;
+        continue;
+      }
+      if (out.length >= PASTE_MAX) { if (!cutNames.some(n => keyOf(n) === k)) { cut++; cutNames.push(p.name); } continue; }
+      const row = {...p, key:k, times:1, sec:sec || lineSec || heading || guessSec(p.name)};
+      byKey.set(k, row); out.push(row);
+    }
+  }
+  /* parts counts every thing before repeats are merged, so "Milk, Milk" still reads as a list */
+  out.cut = cut; out.cutNames = cutNames; out.parts = parts;
+  return out;
+}
+/* where each row would land: new, already on the list, or already in the basket */
+function pasteStatus(row) {
+  const open = openByKey(row.key);
+  if (open) return {kind:'open', item:open};
+  if (S.items.some(i => i.done && keyOf(i.name) === row.key)) return {kind:'basket'};
+  return {kind:'new'};
+}
+/* remember enough to put everything back with one Undo */
+function batchMark() { return new Map(S.items.map(i => [i.id, {qty:i.qty, pin:i.pin, est:i.est, note:i.note}])); }
+function batchUndo(before) {
+  /* taken right after the batch, so later changes to other things are left alone */
+  const fresh = new Set(S.items.filter(i => !before.has(i.id)).map(i => i.id));
+  const bumped = S.items.filter(i => { const b = before.get(i.id); return b && (b.qty !== i.qty || b.pin !== i.pin || b.est !== i.est || b.note !== i.note); })
+    .map(i => [i.id, before.get(i.id)]);
+  let used = false;
+  return () => {
+    if (used) return; used = true;
+    S.items = S.items.filter(i => !fresh.has(i.id));
+    for (const [id, b] of bumped) { const it = itemById(id); if (it) Object.assign(it, b); }
+    save(); sfx('flap'); renderAll(); toast('Put back how it was', 1800);
+  };
+}
+function addPasted(rows, {pinAll = false} = {}) {
+  const before = batchMark(), added = [];
+  for (const r of rows) {
+    const st = pasteStatus(r);
+    if (st.kind === 'open') {
+      const it = st.item;
+      if (r.amt) { it.note = noteWithAmt(it.note, r.amt); if (r.qty > 1) it.qty = clamp(it.qty + r.qty, 1, 99); }
+      else it.qty = clamp(it.qty + r.qty, 1, 99);
+      if (r.pin || pinAll) it.pin = true; if (r.est && !it.est) it.est = r.est;
+      added.push({item:it, dup:true}); continue;
+    }
+    const res = addItem({name:r.name, qty:r.qty, sec:r.sec, pin:r.pin || pinAll, est:r.est, amt:r.amt});
+    if (res) added.push(res);
+  }
+  save();
+  return {added, undo:batchUndo(before)};
+}
+function showPasted(added, undo) {
+  if (!added.length) return;
+  const from = center(adIn());
+  justAdded = added[added.length - 1].item.id;
+  renderAll(); sfx('paper');
+  added.forEach((r, i) => {
+    const el = $(`#view-list .it[data-id="${r.item.id}"]`);
+    if (el && i < 12) slip(from, center(el), r.item.name, {delay:i * 70, dur:520, color:secById(r.item.sec)?.color});
+  });
+  const fresh = added.filter(r => !r.dup).length, more = added.length - fresh;
+  const msg = fresh && more ? `Added ${fresh} thing${fresh === 1 ? '' : 's'}, ${more} more of what you had` : fresh ? `Added ${fresh} thing${fresh === 1 ? '' : 's'}` : `Added more of ${more} thing${more === 1 ? '' : 's'}`;
+  toast(msg, 6000, {label:'Undo', fn:undo});
+}
+let pasteRows = [];
+function previewPaste(text) {
+  const rows = parsePasteList(text, {sec:adSec});
+  if (!rows.length) { toast("Couldn't find anything to add in that"); return false; }
+  const pinAll = adPinned;
+  pasteRows = rows.map(r => { const st = pasteStatus(r); return {...r, st, on:st.kind === 'new'}; });
+  const leftOut = rows.cut;
+  const rowHTML = (r, i) => {
+    const s = secById(r.sec);
+    const why = r.st.kind === 'open' ? `Already on your list${r.st.item.qty > 1 ? ` (×${r.st.item.qty})` : ''}${r.st.item.note ? ` (${esc(r.st.item.note)})` : ''}. Tick to add ${r.amt ? esc(r.amt) : r.qty} more.`
+      : r.st.kind === 'basket' ? 'Already in your basket. Tick to get it again.'
+      : `${r.amt ? esc(r.amt) + ' · ' : ''}${s ? s.emoji + ' ' + esc(s.name) : ''}${r.times > 1 ? ` · listed ${r.times} times` : ''}`;
+    return `<label class="pv-row${r.on ? ' on' : ''}${r.st.kind !== 'new' ? ' dup' : ''}"><input type="checkbox" data-pv="${i}"${r.on ? ' checked' : ''}>
+      <span class="pv-t"><b>${esc(r.name)}${r.qty > 1 ? ` <i>×${r.qty}</i>` : ''}${r.pin || pinAll ? ' 📌' : ''}${r.est ? ` <i>${fmt(r.est)}</i>` : ''}</b><small>${why}</small></span></label>`;
+  };
+  const sh = openSheet(`<h2>Add from what you pasted</h2>
+    <p class="small muted">One line per thing. Untick anything you don't want.${adSec ? ` Everything goes in ${esc(secById(adSec)?.name || '')}.` : ''}</p>
+    <div class="pv-tools"><button type="button" class="chip" data-pv-all="1">Tick all</button><button type="button" class="chip" data-pv-all="0">Untick all</button></div>
+    <div class="pv-list">${pasteRows.map(rowHTML).join('')}</div>
+    ${rows.cut ? `<p class="small pv-cut">Only the first ${PASTE_MAX} different things fit in one paste. Left out (${rows.cut}): ${esc(rows.cutNames.slice(0, 8).join(', '))}${rows.cut > 8 ? `, and ${rows.cut - 8} more` : ''}. Paste those again after adding these.</p>` : ''}
+    <div class="row gap"><button type="button" class="btn ghost" data-a="close">Cancel</button><button type="button" class="btn" id="pvGo"></button></div>`);
+  const count = () => {
+    const n = pasteRows.filter(r => r.on).length, b = $('#pvGo', sh);
+    b.textContent = n ? `Add ${n} thing${n === 1 ? '' : 's'}` : 'Nothing ticked'; b.disabled = !n;
+  };
+  count();
+  sh.onchange = e => {
+    const c = e.target.closest('[data-pv]'); if (!c) return;
+    pasteRows[+c.dataset.pv].on = c.checked; c.closest('.pv-row').classList.toggle('on', c.checked); sfx('tap'); count();
+  };
+  sh.onclick = e => {
+    const all = e.target.closest('[data-pv-all]');
+    if (all) { const on = all.dataset.pvAll === '1'; $$('[data-pv]', sh).forEach(c => { c.checked = on; pasteRows[+c.dataset.pv].on = on; c.closest('.pv-row').classList.toggle('on', on); }); count(); return; }
+    if (e.target.closest('#pvGo')) {
+      const pick = pasteRows.filter(r => r.on); if (!pick.length) return;
+      const {added, undo} = addPasted(pick, {pinAll});
+      adIn().value = ''; adSec = null; adPinned = false; pasteRows = [];
+      closeSheet().then(() => { showPasted(added, undo); if (leftOut) setTimeout(() => toast(`${leftOut} more weren't added. Paste them again.`, 4000), 6200); });
+    }
+  };
+  return true;
+}
+/* for phones where pasting into the bar doesn't come through: a big box that keeps lines */
+function pasteBox() {
+  const sh = openSheet(`<h2>Paste a list</h2>
+    <p class="small muted">One thing per line, or commas. You'll see it before anything is added.</p>
+    <textarea id="pbIn" rows="8" spellcheck="false" autocapitalize="sentences" aria-label="List to add" placeholder="Milk&#10;2 bananas&#10;Paper towels"></textarea>
+    <div class="row gap"><button type="button" class="btn ghost" data-a="close">Cancel</button><button type="button" class="btn" id="pbGo">Preview</button></div>`);
+  sh.onclick = e => {
+    if (!e.target.closest('#pbGo')) return;
+    const v = $('#pbIn', sh).value; if (!v.trim()) { $('#pbIn', sh).focus(); return; }
+    closeSheet().then(() => previewPaste(v));
+  };
+  setTimeout(() => $('#pbIn', sh)?.focus(), 250);
+}
+function onAdPaste(e) {
+  const text = e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
+  if (!text) return;
+  /* one thing pasted: let the box take it as usual */
+  /* decided before repeats merge: two lines of "Milk" are still a list and get the preview */
+  const found = parsePasteList(text);
+  if (found.parts < 2 && !found.cut) return;
+  e.preventDefault();
+  const inp = adIn(), typed = inp.value.trim();
+  previewPaste(typed ? typed + '\n' + text : text);
 }
 function placeAdder() {
   /* keep the add bar sitting right on top of the keyboard */
@@ -526,6 +737,7 @@ function placeAdder() {
   inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) { document.body.classList.remove('typing'); placeAdder(); } }, 150));
   inp.addEventListener('input', () => { if (!inp.value.trim()) adSec = null; renderAdPanel(); });
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commitAdd(); } });
+  inp.addEventListener('paste', onAdPaste);
   window.visualViewport?.addEventListener('resize', placeAdder);
   window.visualViewport?.addEventListener('scroll', placeAdder);
   /* buttons in the panel shouldn't steal focus from the text box (keeps the keyboard up) */
@@ -533,6 +745,7 @@ function placeAdder() {
   $('#adder').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'adGo') { commitAdd(); return; }
+    if (b.id === 'adPasteList') { pasteBox(); return; }
     if (b.id === 'adPin') { adPinned = !adPinned; sfx('tap'); renderAdPanel(); if (!calm()) cls(b, 'spin', 500); inp.focus(); return; }
     if (b.dataset.again != null) { inp.value = b.dataset.again; adSec = null; commitAdd(); return; }
     if (b.dataset.sec) { adSec = b.dataset.sec; sfx('tap'); renderAdPanel(); inp.focus(); }
@@ -1158,5 +1371,5 @@ function closeShelf() {
 })();
 
 // tiny hook for tests
-window.__basket = {get S() { return S; }, set S(v) { S = v; }, parseEntry, guessSec, addItem, setDone, removeItem, putAway, buyAgain, planMeal, normalize, listText, renderAll, setView, checkOff, commitAdd, applyLook, openShelf, closeShelf, VERSION};
+window.__basket = {get S() { return S; }, set S(v) { S = v; }, parseEntry, guessSec, addItem, setDone, removeItem, putAway, buyAgain, planMeal, normalize, listText, renderAll, setView, checkOff, commitAdd, parsePasteList, previewPaste, addPasted, pasteBox, applyLook, openShelf, closeShelf, VERSION};
 })();
