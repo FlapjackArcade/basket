@@ -425,3 +425,26 @@ body.calm .talk-mic.on .tk-dot{animation:none}
 .sort-row .chips{gap:6px}
 .sort-row .chip{padding:7px 11px;font-size:13.5px}
 body.night .sort-row{background:rgba(255,255,255,.05)}
+
+/* moving (1.4.0) */
+.move-card{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--paper);color:var(--pen);border-radius:18px;padding:12px 14px;margin:6px 0 16px;box-shadow:0 10px 18px -14px rgba(0,0,0,.45);border-left:6px solid #b6e86f}
+.move-card .mc-i{font-size:26px}
+.move-card .mc-t{display:flex;flex-direction:column;flex:1;min-width:0}
+.move-card b{font-weight:900;font-size:17px}
+.move-card small{font-size:13px;color:var(--ink2)}
+.move-card .mc-go{font-size:24px;color:var(--ink2)}
+.sheet h3 small{font-weight:700;font-size:13px;color:var(--ink2);margin-left:6px}
+.mv-count{margin:2px 2px 4px}
+.mv-list,.mv-room{display:flex;flex-direction:column;gap:4px}
+.mv-room{margin:8px 0}
+.mv-rh{font-weight:900;font-size:14px;margin:4px 2px}
+.mv-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:9px 10px;border-radius:12px;background:rgba(0,0,0,.04);font-weight:700;font-size:16px}
+.mv-row span:not(.mv-ck){flex:1;min-width:0;overflow-wrap:anywhere}
+.mv-row i{font-style:normal;color:var(--ink2);font-size:14px}
+.mv-row.done span:not(.mv-ck){text-decoration:line-through;opacity:.55}
+.mv-ck{flex:none;width:24px;height:24px;border-radius:8px;box-shadow:inset 0 0 0 2px rgba(0,0,0,.18);display:inline-flex;align-items:center;justify-content:center;font-weight:900;color:#fff}
+.mv-row.done .mv-ck{background:#55c38a;box-shadow:none}
+.mv-x{flex:none;opacity:.5;padding:2px 6px}
+.mv-sugg,.mv-rooms{margin:8px 0 2px}
+body.night .move-card{background:rgba(255,255,255,.07);color:inherit}
+body.night .mv-row{background:rgba(255,255,255,.05)}

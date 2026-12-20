@@ -2,7 +2,7 @@
    No accounts, no servers. Data stays in this browser (IndexedDB with a localStorage copy). */
 (() => {
 'use strict';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const STORE_KEY = 'basket-state';
 const DB_NAME = 'basket-app';
 
@@ -57,11 +57,13 @@ const MORE_WORDS = {
   home:'wipes tide downy febreze swiffer scrubber',
   toiletries:'nyquil dayquil zyrtec claritin benadryl tums pepto melatonin eyedrops sunblock bodywash',
   kids:'crayola markers paint puzzle puzzles',
+  moving:'totes dolly',
 };
 const MORE_PHRASES = {
   grocery:['green beans','sweet potatoes','sweet potato','green onions','bell peppers','half and half','heavy cream','whipped cream','cottage cheese','shredded cheese','chicken breast','chicken breasts','chicken thighs','english muffins','soy sauce','hot sauce','bbq sauce','tomato sauce','canned tomatoes','mac and cheese','macaroni and cheese','taco seasoning','baking soda','baking powder','brown sugar','powdered sugar','chocolate chips','tater tots','french fries','hash browns','sparkling water','kool aid','orange juice','apple juice','chicken broth','cream of chicken','refried beans','black beans','pinto beans','salt and pepper','corn tortillas','flour tortillas','garlic bread','dinner rolls'],
   snacks:['teddy grahams','graham crackers','fruit cups','pop tarts','goldfish crackers','fruit roll ups','ice cream sandwiches','popsicles'],
   home:['laundry pods','stain remover','swiffer pads','toilet cleaner','toilet bowl cleaner','scrub brush','rubber gloves','mop pads','freezer bags','coffee filters','disinfecting wipes','clorox wipes','magic eraser','trash can liners','dish gloves','dishwasher soap'],
+  moving:['moving boxes','packing boxes','packing tape','bubble wrap','packing paper','tape gun','box cutter','furniture pads','moving blankets','stretch wrap','shrink wrap','mattress bag','mattress bags','packing peanuts','hand truck','storage bins','storage totes','box labels','wardrobe boxes','furniture sliders'],
   toiletries:['body spray','dry shampoo','hair spray','cotton swabs','cough drops','allergy medicine','eye drops','baby wipes','feminine products','dental floss','mouth wash'],
 };
 /* the guess, or null when Basket really doesn't know: learned moves first, then the word list, then what you put away before */
@@ -93,6 +95,8 @@ function guessSec(name) {
 /* sections that only appear once they're needed, so nobody's list changes on its own */
 const OPTIONAL = {
   unknown:{id:'unknown', name:'Unknown', emoji:'❔', color:'#d9d2c3', due:0, first:true},
+  /* things to buy for the move: kept off the weekly shopping trip and the budget estimate unless you turn them on */
+  moving:{id:'moving', name:'Moving', emoji:'🚚', color:'#b6e86f', due:0, skipShop:true},
 };
 function ensureSec(id) {
   if (secById(id)) return true;
@@ -157,10 +161,21 @@ function normalize(o) {
   S2.fcSource = src && typeof src.planId === 'string' && /^[a-z0-9]{8,48}$/.test(src.planId) &&
     Number.isSafeInteger(src.revision) && src.revision > 0
     ? {planId:src.planId, revision:src.revision} : null;
+  S2.move = cleanMove(S2.move);
   /* meal plans older than a week drop off; saved meals stay */
   const old = addDays(today(), -7);
   Object.keys(S2.plan).forEach(d => { if (d < old) delete S2.plan[d]; });
   return S2;
+}
+/* the move-out plan lives beside the list (older versions keep it untouched): a day and a packing checklist */
+const ROOMS = [['kitchen', 'Kitchen', '🍳'], ['bedroom', 'Bedroom', '🛏️'], ['kids', "Kids' room", '🧸'], ['bath', 'Bathroom', '🛁'], ['living', 'Living room', '🛋️'],
+  ['garage', 'Garage', '🔧'], ['detailing', 'Detailing gear', '🚗'], ['papers', 'Papers', '📄'], ['other', 'Other', '📦']];
+function cleanMove(m) {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+  const rooms = new Set(ROOMS.map(r => r[0]));
+  const pack = (Array.isArray(m.pack) ? m.pack : []).filter(x => x && typeof x.name === 'string' && x.name.trim()).slice(0, 300).map(x => ({
+    id:typeof x.id === 'string' && x.id ? x.id.slice(0, 40) : uid(), name:x.name.trim().slice(0, 80), room:rooms.has(x.room) ? x.room : 'other', done:!!x.done, at:+x.at || Date.now()}));
+  return {on:m.on !== false, date:/^\d{4}-\d\d-\d\d$/.test(m.date || '') ? m.date : '', pack, created:+m.created || Date.now()};
 }
 let S = blank();
 const secById = id => S.secs.find(s => s.id === id);
@@ -471,8 +486,8 @@ let justAdded = null;
 function renderList(enter = false) {
   const open = openItems();
   const pins = sortItems(open.filter(i => i.pin));
-  $('#pinned').innerHTML = pins.length ? `<div class="sticky${enter ? ' enter' : ''}"><div class="st-h"><span class="pinpin">📌</span>Don't forget</div>
-    <div class="items">${pins.map((it, i) => itemHTML(it, i, {showSec:true, enter:it.id === justAdded})).join('')}</div></div>` : '';
+  $('#pinned').innerHTML = moveCardHTML() + (pins.length ? `<div class="sticky${enter ? ' enter' : ''}"><div class="st-h"><span class="pinpin">📌</span>Don't forget</div>
+    <div class="items">${pins.map((it, i) => itemHTML(it, i, {showSec:true, enter:it.id === justAdded})).join('')}</div></div>` : '');
   let k = 0;
   const cards = S.secs.map(s => {
     const list = sortItems(open.filter(i => !i.pin && i.sec === s.id));
@@ -481,11 +496,11 @@ function renderList(enter = false) {
     return `<div class="pad${shut ? ' shut' : ''}${enter ? ' enter' : ''}" data-sec="${s.id}" style="--c:${s.color};--k:${k++}">
       <button type="button" class="pad-h" data-a="fold"><span class="pe">${s.emoji}</span><span class="pn">${esc(s.name)}</span><span class="pc">${list.length}</span><span class="pf">⌄</span></button>
       <div class="items">${list.map((it, i) => itemHTML(it, i, {enter:it.id === justAdded})).join('')}</div>
-      ${s.id === 'unknown' ? '<button type="button" class="pad-add" data-a="sort">Sort these</button>' : '<button type="button" class="pad-add" data-a="addto">＋ add</button>'}
+      ${s.id === 'unknown' ? '<button type="button" class="pad-add" data-a="sort">Sort these</button>' : s.id === 'moving' ? '<button type="button" class="pad-add" data-a="move">🚚 Moving plan</button>' : '<button type="button" class="pad-add" data-a="addto">＋ add</button>'}
     </div>`;
   }).join('');
   const empty = S.secs.filter(s => s.id !== 'unknown' && !open.some(i => !i.pin && i.sec === s.id));
-  $('#secList').innerHTML = cards || (pins.length ? '' : emptyHTML());
+  $('#secList').innerHTML = cards || (pins.length || S.move?.on ? '' : emptyHTML());
   $('#empties').innerHTML = (cards || pins.length) && empty.length ? `<div class="empties"><div class="em-h">Nothing on these yet</div>
     <div class="chips">${empty.map(s => `<button type="button" class="chip" data-sec="${s.id}" style="--c:${s.color}">${s.emoji} ${esc(s.name)}</button>`).join('')}</div></div>` : '';
   justAdded = null;
@@ -1003,6 +1018,95 @@ function sortSheet() {
     save(); row.remove(); renderAll();
   };
 }
+/* ---------------- moving ----------------
+   Things to buy for the move sit in their own Moving section (off the weekly trip),
+   and things to pack are a checklist by room. Both live only on this phone. */
+const MOVE_BUY = ['Moving boxes', 'Packing tape', 'Bubble wrap', 'Markers', 'Trash bags', 'Box cutter', 'Shower curtain', 'Toilet paper', 'Cleaning supplies', 'Light bulbs'];
+const MOVE_PACK = {kitchen:['Dishes', 'Pots and pans', 'Pantry food'], bedroom:['Clothes', 'Bedding'], kids:["Kids' clothes", 'Toys', 'Books'], bath:['Towels', 'Toiletries'],
+  living:['TV and cables', 'Decorations'], garage:['Tools'], detailing:['Pressure washer', 'Polisher and pads', 'Chemicals, sealed and upright'], papers:['IDs and important papers']};
+const roomOf = id => ROOMS.find(r => r[0] === id) || ROOMS[ROOMS.length - 1];
+function daysTo(d) { return d ? Math.round((Date.parse(d + 'T12:00:00') - Date.parse(today() + 'T12:00:00')) / 864e5) : null; }
+function moveLine() {
+  const m = S.move; if (!m) return '';
+  const n = daysTo(m.date), packed = m.pack.filter(x => x.done).length;
+  const bits = [];
+  if (n != null) bits.push(n > 1 ? `${n} days to go` : n === 1 ? 'tomorrow' : n === 0 ? 'today' : 'moved');
+  bits.push(`${packed} of ${m.pack.length} packed`);
+  return bits.join(' · ');
+}
+function moveCardHTML() {
+  if (!S.move?.on) return '';
+  const buy = openItems().filter(i => i.sec === 'moving').length;
+  return `<button type="button" class="move-card" data-a="move"><span class="mc-i">🚚</span><span class="mc-t"><b>Moving</b><small>${esc(moveLine())}${buy ? ` · ${buy} to buy` : ''}</small></span><span class="mc-go">›</span></button>`;
+}
+function startMove() {
+  if (!S.move) S.move = cleanMove({on:true, pack:[]}); else S.move.on = true;
+  ensureSec('moving'); save();
+}
+function addPack(name, room) {
+  name = cap1(String(name || '').trim()).slice(0, 80); if (!name || !S.move) return null;
+  const k = keyOf(name), have = S.move.pack.find(x => keyOf(x.name) === k && x.room === room);
+  if (have) { have.done = false; return have; }
+  if (S.move.pack.length >= 300) { toast('The packing list is full (300 things)'); return null; }
+  const x = {id:uid(), name, room, done:false, at:Date.now()}; S.move.pack.push(x); return x;
+}
+let moveRoom = 'kitchen';
+function moveSheet() {
+  if (!S.move?.on) {
+    const sh = openSheet(`<h2>🚚 Plan a move</h2><p class="muted">Keep what to buy for the move and what to pack in one place, separate from your weekly groceries. Everything stays on this phone.</p>
+      <button type="button" class="btn" data-a="start">Start a moving plan</button>`);
+    sh.onclick = e => { if (e.target.closest('[data-a="start"]')) { startMove(); sfx('sparkle'); renderAll(); moveSheet(); } };
+    return;
+  }
+  const m = S.move, buy = sortItems(S.items.filter(i => i.sec === 'moving'));
+  const packed = m.pack.filter(x => x.done).length, pct = m.pack.length ? Math.round(packed / m.pack.length * 100) : 0;
+  const n = daysTo(m.date);
+  const onTrip = !S.settings.shopSkip.includes('moving');
+  const sugg = MOVE_BUY.filter(x => !S.items.some(i => keyOf(i.name) === keyOf(x)));
+  const rooms = ROOMS.filter(r => m.pack.some(x => x.room === r[0]));
+  const sh = openSheet(`<h2>🚚 Moving</h2>
+    <label class="field"><span>Move-out day</span><input type="date" id="mvDate" value="${m.date}" min="${addDays(today(), -60)}"></label>
+    <p class="small mv-count">${n == null ? 'Pick a day to see the countdown.' : n > 1 ? `<b>${n} days</b> to go.` : n === 1 ? '<b>Tomorrow.</b>' : n === 0 ? '<b>Today.</b> You\'ve got this.' : 'Moved. Nice work.'}</p>
+    <h3>To buy for the move <small>${buy.filter(i => !i.done).length} left</small></h3>
+    <div class="mv-list">${buy.length ? buy.map(i => `<button type="button" class="mv-row${i.done ? ' done' : ''}" data-buy="${i.id}"><span class="mv-ck">${i.done ? '✓' : ''}</span><span>${esc(i.name)}${i.qty > 1 ? ` <i>×${i.qty}</i>` : ''}</span></button>`).join('') : '<p class="small muted">Nothing yet.</p>'}</div>
+    ${sugg.length ? `<div class="chips wrap mv-sugg">${sugg.map(x => `<button type="button" class="chip" data-sugg="${esc(x)}">＋ ${esc(x)}</button>`).join('')}</div>` : ''}
+    <div class="ing-add"><input id="mvBuyIn" type="text" placeholder="Something to buy" maxlength="80" autocomplete="off" enterkeyhint="enter"><button type="button" data-a="buy">＋</button></div>
+    <button type="button" class="toggle${onTrip ? ' on' : ''}" id="mvTrip"><span>🛍️</span><b>Show these on the shopping trip</b><i></i></button>
+    <h3>To pack <small>${packed} of ${m.pack.length}</small></h3>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    ${rooms.map(r => `<div class="mv-room"><div class="mv-rh">${r[2]} ${esc(r[1])}</div>${m.pack.filter(x => x.room === r[0]).map(x => `<div class="mv-row${x.done ? ' done' : ''}"><button type="button" class="mv-ck" data-pk="${x.id}" aria-label="Packed">${x.done ? '✓' : ''}</button><span>${esc(x.name)}</span><button type="button" class="mv-x" data-rmpk="${x.id}" aria-label="Remove">✕</button></div>`).join('')}</div>`).join('')}
+    ${!m.pack.length ? '<button type="button" class="btn ghost" data-a="starter">Fill in a starter packing list</button>' : ''}
+    <div class="chips wrap mv-rooms">${ROOMS.map(r => `<button type="button" class="chip${r[0] === moveRoom ? ' on' : ''}" data-room="${r[0]}">${r[2]} ${esc(r[1])}</button>`).join('')}</div>
+    <div class="ing-add"><input id="mvPackIn" type="text" placeholder="Something to pack" maxlength="80" autocomplete="off" enterkeyhint="enter"><button type="button" data-a="pack">＋</button></div>
+    <button type="button" class="btn ghost red" data-a="stop">Put the moving plan away</button>`);
+  const redraw = () => { save(); renderAll(); const top = sh.scrollTop; moveSheet(); $('#sheet').scrollTop = top; };
+  $('#mvDate', sh).addEventListener('change', e => { m.date = /^\d{4}-\d\d-\d\d$/.test(e.target.value) ? e.target.value : ''; redraw(); });
+  const addBuy = () => {
+    const parts = $('#mvBuyIn', sh).value.split(/\s*[,\n]\s*/).filter(Boolean); if (!parts.length) return;
+    for (const p of joinAmounts(parts.map(parseEntry))) { learnSec(p.name, 'moving'); addItem({name:p.name, qty:p.qty, sec:'moving', est:p.est, amt:p.amt, pin:p.pin}); }
+    sfx('paper'); redraw(); $('#mvBuyIn').focus();
+  };
+  const addPk = () => { const parts = $('#mvPackIn', sh).value.split(/\s*[,\n]\s*/).filter(Boolean); parts.forEach(p => addPack(p, moveRoom)); if (parts.length) { sfx('paper'); redraw(); $('#mvPackIn').focus(); } };
+  $('#mvBuyIn', sh).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addBuy(); } });
+  $('#mvPackIn', sh).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addPk(); } });
+  sh.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.buy) { const it = itemById(b.dataset.buy); if (it) { setDone(it.id, !it.done); sfx(it.done ? 'thunk' : 'pop'); redraw(); } return; }
+    if (b.dataset.sugg) { addItem({name:b.dataset.sugg, sec:'moving'}); sfx('paper'); redraw(); return; }
+    if (b.dataset.pk) { const x = m.pack.find(y => y.id === b.dataset.pk); if (x) { x.done = !x.done; sfx(x.done ? 'clink' : 'pop'); if (x.done && m.pack.every(y => y.done)) setTimeout(() => { confetti(); sfx('done'); }, 200); redraw(); } return; }
+    if (b.dataset.rmpk) { m.pack = m.pack.filter(y => y.id !== b.dataset.rmpk); sfx('flap'); redraw(); return; }
+    if (b.dataset.room) { moveRoom = b.dataset.room; $$('[data-room]', sh).forEach(x => x.classList.toggle('on', x === b)); sfx('tap'); $('#mvPackIn', sh).focus(); return; }
+    if (b.id === 'mvTrip') { const sk = S.settings.shopSkip, i = sk.indexOf('moving'); if (i >= 0) sk.splice(i, 1); else sk.push('moving'); sfx('tap'); redraw(); return; }
+    const a = b.dataset.a;
+    if (a === 'buy') { addBuy(); return; }
+    if (a === 'pack') { addPk(); return; }
+    if (a === 'starter') { for (const [room, list] of Object.entries(MOVE_PACK)) list.forEach(x => addPack(x, room)); sfx('sparkle'); redraw(); return; }
+    if (a === 'stop') {
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to put it away (your lists are kept)'; sfx('error'); return; }
+      m.on = false; save(); closeSheet(); renderAll(); toast('Moving plan put away. Start it again from More.', 2600);
+    }
+  };
+}
 async function doPutAway() {
   const n = putAway().length; if (!n) return;
   await closeSheet();
@@ -1022,6 +1126,7 @@ $('#view-list').addEventListener('click', e => {
   if (b.dataset.a === 'fold' && pad) { const s = pad.dataset.sec; collapsed.has(s) ? collapsed.delete(s) : collapsed.add(s); pad.classList.toggle('shut'); sfx('flap'); return; }
   if (b.dataset.a === 'addto' && pad) { quickAddTo(pad.dataset.sec); return; }
   if (b.dataset.a === 'sort') { sortSheet(); return; }
+  if (b.dataset.a === 'move') { moveSheet(); return; }
   if (b.dataset.sec) quickAddTo(b.dataset.sec);
 });
 
@@ -1358,6 +1463,7 @@ function renderMore() {
       <button type="button" class="set" data-a="secs"><span>🗂️</span><b>Sections</b><i>${S.secs.length}</i></button>
       <button type="button" class="set" data-a="lib"><span>🍳</span><b>Saved meals</b><i>${libN}</i></button>
       <button type="button" class="set" data-a="hist"><span>🔁</span><b>Buy again memory</b><i>${histN}</i></button>
+      <button type="button" class="set" data-a="move"><span>🚚</span><b>Moving</b><i>${S.move?.on ? moveLine() : 'Plan a move'}</i></button>
     </div>
     <div class="setlist">
       <button type="button" class="set" data-a="motion"><span>✨</span><b>Animations</b><i>${calm() ? 'Calm' : 'Full'}</i></button>
@@ -1377,6 +1483,7 @@ $('#view-more').addEventListener('click', e => {
   if (a === 'secs') sectionsSheet();
   else if (a === 'lib') libSheet();
   else if (a === 'hist') histSheet();
+  else if (a === 'move') moveSheet();
   else if (a === 'motion') { S.settings.motion = calm() ? 'full' : 'calm'; document.body.classList.toggle('calm', calm()); save(); renderMore(); sfx('tap'); }
   else if (a === 'sound') { S.settings.sound = !S.settings.sound; save(); renderMore(); sfx('done'); }
   else if (a === 'backup') exportBackup();
@@ -1578,5 +1685,5 @@ function closeShelf() {
 
 // tiny hook for tests
 window.__basket = {get S() { return S; }, set S(v) { S = v; }, parseEntry, guessSec, addItem, setDone, removeItem, putAway, buyAgain, planMeal, mealStatus, mealLine, get lastPlan() { return lastPlan; }, normalize, listText, renderAll, setView, checkOff, commitAdd, parsePasteList, previewPaste, addPasted, pasteBox, applyLook, openShelf, closeShelf,
-  knownSec, ensureSec, spokenToLines, talkSheet, sortSheet, VERSION};
+  knownSec, ensureSec, spokenToLines, talkSheet, sortSheet, moveSheet, startMove, addPack, cleanMove, moveLine, VERSION};
 })();
