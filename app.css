@@ -405,3 +405,23 @@ body.calm *,body.calm *::before,body.calm *::after{animation-duration:.01ms!impo
 #pbIn:focus{border-color:var(--accent)}
 .btn:disabled{opacity:.5;box-shadow:none}
 .pv-cut{color:var(--accent);font-weight:700;margin:8px 2px}
+
+/* talking a list and sorting Unknown (1.3.0) */
+#tkIn{width:100%;border:2px solid rgba(0,0,0,.09);border-radius:14px;padding:12px 13px;background:#fff;color:var(--sink);font:inherit;font-size:17px;line-height:1.4;outline:0;resize:vertical;margin-top:6px}
+#tkIn:focus{border-color:var(--accent)}
+.talk-mic{display:flex;align-items:center;justify-content:center;gap:10px}
+.talk-mic .tk-dot{width:14px;height:14px;border-radius:50%;background:#fff;opacity:.85;flex:none}
+.talk-mic.on{background:var(--red);box-shadow:0 4px 0 #9a2a1e}
+.talk-mic.on .tk-dot{animation:tkPulse 1.1s ease-in-out infinite}
+@keyframes tkPulse{50%{transform:scale(.55);opacity:.5}}
+body.calm .talk-mic.on .tk-dot{animation:none}
+.tk-help{margin:10px 2px 0}
+.tk-live{min-height:1.2em;margin:6px 2px 0;font-style:italic}
+.sort-list{display:flex;flex-direction:column;gap:12px;margin-top:6px}
+.sort-row{padding:10px 12px;border-radius:14px;background:rgba(0,0,0,.04)}
+.sort-row b{display:block;font-weight:800;font-size:16.5px;margin-bottom:6px;overflow-wrap:anywhere}
+.sort-row b i{font-style:normal;color:var(--ink2);font-size:14px}
+.sort-row b small{font-weight:700;color:var(--ink2);font-size:13px}
+.sort-row .chips{gap:6px}
+.sort-row .chip{padding:7px 11px;font-size:13.5px}
+body.night .sort-row{background:rgba(255,255,255,.05)}

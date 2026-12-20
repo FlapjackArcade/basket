@@ -2,7 +2,7 @@
    No accounts, no servers. Data stays in this browser (IndexedDB with a localStorage copy). */
 (() => {
 'use strict';
-const VERSION = '1.2.1';
+const VERSION = '1.3.0';
 const STORE_KEY = 'basket-state';
 const DB_NAME = 'basket-app';
 
@@ -50,9 +50,24 @@ const WORDS = {
   lunch:'lunchables lunchable lunch meat deli meat turkey slices ham slices uncrustables lunch bag lunch bags thermos ice pack lunchbox lunch box',
   grocery:'milk eggs egg bread butter cheese rice pasta spaghetti noodles chicken beef ground beef ground turkey pork steak fish salmon shrimp tortillas beans cereal oatmeal oats flour sugar salt pepper oil olive oil coffee tea apples apple bananas banana oranges grapes strawberries berries lettuce salad tomato tomatoes onion onions potato potatoes carrots broccoli avocado avocados yogurt sauce pasta sauce salsa ketchup mayo mustard ranch peanut butter jelly jam syrup pancake mix bacon sausage hot dogs buns hamburger buns frozen pizza pizza soup water soda juice ice cream spices garlic cilantro limes lemon corn peppers cucumber spinach sour cream cream cheese creamer frozen veggies vegetables fruit meat',
 };
-function guessSec(name) {
+/* more everyday words, so a talked list lands in the right place more often (single words never replace one above) */
+const MORE_WORDS = {
+  grocery:'celery kale mushrooms zucchini peaches pears watermelon mango pineapple blueberries raspberries lemons lime ginger jalapenos cabbage cauliflower asparagus squash peas mozzarella cheddar parmesan ham wings ribs roast meatballs tuna bagels muffins rolls biscuits honey vinegar gravy broth stock ramen chili cinnamon vanilla yeast cornstarch waffles eggos tots fries burritos lemonade gatorade margarine hummus guacamole pickles olives croutons dressing seasoning paprika cumin oregano basil parsley rotisserie',
+  snacks:'cheetos fritos pringles ritz pudding jello marshmallows pretzel cupcakes donuts muffin brownies',
+  home:'wipes tide downy febreze swiffer scrubber',
+  toiletries:'nyquil dayquil zyrtec claritin benadryl tums pepto melatonin eyedrops sunblock bodywash',
+  kids:'crayola markers paint puzzle puzzles',
+};
+const MORE_PHRASES = {
+  grocery:['green beans','sweet potatoes','sweet potato','green onions','bell peppers','half and half','heavy cream','whipped cream','cottage cheese','shredded cheese','chicken breast','chicken breasts','chicken thighs','english muffins','soy sauce','hot sauce','bbq sauce','tomato sauce','canned tomatoes','mac and cheese','macaroni and cheese','taco seasoning','baking soda','baking powder','brown sugar','powdered sugar','chocolate chips','tater tots','french fries','hash browns','sparkling water','kool aid','orange juice','apple juice','chicken broth','cream of chicken','refried beans','black beans','pinto beans','salt and pepper','corn tortillas','flour tortillas','garlic bread','dinner rolls'],
+  snacks:['teddy grahams','graham crackers','fruit cups','pop tarts','goldfish crackers','fruit roll ups','ice cream sandwiches','popsicles'],
+  home:['laundry pods','stain remover','swiffer pads','toilet cleaner','toilet bowl cleaner','scrub brush','rubber gloves','mop pads','freezer bags','coffee filters','disinfecting wipes','clorox wipes','magic eraser','trash can liners','dish gloves','dishwasher soap'],
+  toiletries:['body spray','dry shampoo','hair spray','cotton swabs','cough drops','allergy medicine','eye drops','baby wipes','feminine products','dental floss','mouth wash'],
+};
+/* the guess, or null when Basket really doesn't know: learned moves first, then the word list, then what you put away before */
+function knownSec(name) {
   const k = keyOf(name);
-  if (!k) return 'grocery';
+  if (!k) return null;
   if (S.learn[k] && secById(S.learn[k])) return S.learn[k];
   const w = k.split(' ');
   let best = null, bestLen = 0;
@@ -65,9 +80,31 @@ function guessSec(name) {
     }
     if (best) break;
   }
-  if (best && secById(best)) return best;
+  if (best && (secById(best) || OPTIONAL[best])) return best;
   const h = S.hist[k]; if (h && secById(h.sec)) return h.sec;
+  return null;
+}
+function guessSec(name) {
+  if (!keyOf(name)) return 'grocery';
+  const s = knownSec(name);
+  if (s && secById(s)) return s;
   return secById('grocery') ? 'grocery' : S.secs[0].id;
+}
+/* sections that only appear once they're needed, so nobody's list changes on its own */
+const OPTIONAL = {
+  unknown:{id:'unknown', name:'Unknown', emoji:'❔', color:'#d9d2c3', due:0, first:true},
+};
+function ensureSec(id) {
+  if (secById(id)) return true;
+  const o = OPTIONAL[id]; if (!o) return false;
+  const s = {id:o.id, name:o.name, emoji:o.emoji, color:o.color, due:o.due || 0};
+  if (o.first) S.secs.unshift(s); else S.secs.push(s);
+  if (o.skipShop && !S.settings.shopSkip.includes(id)) S.settings.shopSkip.push(id);
+  return true;
+}
+/* an empty Unknown section tucks itself away again */
+function tidyUnknown() {
+  if (secById('unknown') && !S.items.some(i => i.sec === 'unknown')) { S.secs = S.secs.filter(s => s.id !== 'unknown'); collapsed.delete('unknown'); }
 }
 /* the guess table: single words from the lists above, plus the real multi-word phrases below */
 const GUESS = (() => {
@@ -90,6 +127,9 @@ const GUESS = (() => {
   ['cream','paper','soap','bags','bag','oil','towel','towels','cleaner','spray','bottle','bottles','sauce','pads','pad','brush','box','bar','bars','treats','slices','meat','cheese','shoes','juice','frozen','light','wash','supplies','solution','sheets','plates','cups','hand','car','tire','wheel','glass','interior','leather','shop','foam','clay','school','ice','lunch','t'].forEach(w => { if (!['cheese','juice','meat','brush'].includes(w)) m.delete(w); });
   m.set('cheese', 'grocery'); m.set('juice', 'grocery'); m.set('meat', 'grocery');
   for (const [sec, list] of Object.entries(phrases)) list.forEach(p => m.set(p, sec));
+  /* the extra words only fill gaps, so nothing that already had a home moves */
+  for (const [sec, w] of Object.entries(MORE_WORDS)) for (const x of w.split(' ')) if (x.length > 2 && !m.has(x)) m.set(x, sec);
+  for (const [sec, list] of Object.entries(MORE_PHRASES)) list.forEach(p => { if (!m.has(p)) m.set(p, sec); });
   return m;
 })();
 
@@ -374,6 +414,7 @@ function putAway(ids = null) {
   });
   const gone = new Set(list.map(i => i.id));
   S.items = S.items.filter(i => !gone.has(i.id));
+  tidyUnknown();
   /* keep the memory small */
   const keys = Object.keys(S.hist);
   if (keys.length > 400) keys.sort((a, b) => S.hist[a].last - S.hist[b].last).slice(0, keys.length - 400).forEach(k => delete S.hist[k]);
@@ -440,10 +481,10 @@ function renderList(enter = false) {
     return `<div class="pad${shut ? ' shut' : ''}${enter ? ' enter' : ''}" data-sec="${s.id}" style="--c:${s.color};--k:${k++}">
       <button type="button" class="pad-h" data-a="fold"><span class="pe">${s.emoji}</span><span class="pn">${esc(s.name)}</span><span class="pc">${list.length}</span><span class="pf">⌄</span></button>
       <div class="items">${list.map((it, i) => itemHTML(it, i, {enter:it.id === justAdded})).join('')}</div>
-      <button type="button" class="pad-add" data-a="addto">＋ add</button>
+      ${s.id === 'unknown' ? '<button type="button" class="pad-add" data-a="sort">Sort these</button>' : '<button type="button" class="pad-add" data-a="addto">＋ add</button>'}
     </div>`;
   }).join('');
-  const empty = S.secs.filter(s => !open.some(i => !i.pin && i.sec === s.id));
+  const empty = S.secs.filter(s => s.id !== 'unknown' && !open.some(i => !i.pin && i.sec === s.id));
   $('#secList').innerHTML = cards || (pins.length ? '' : emptyHTML());
   $('#empties').innerHTML = (cards || pins.length) && empty.length ? `<div class="empties"><div class="em-h">Nothing on these yet</div>
     <div class="chips">${empty.map(s => `<button type="button" class="chip" data-sec="${s.id}" style="--c:${s.color}">${s.emoji} ${esc(s.name)}</button>`).join('')}</div></div>` : '';
@@ -519,9 +560,9 @@ function renderAdPanel() {
   const again = buyAgain(parsed.name, v ? 5 : 10);
   const p = $('#adPanel');
   p.innerHTML = `${again.length ? `<div class="ad-l">${v ? 'Had it before' : 'Buy again'}</div><div class="chips again">${again.map(h => `<button type="button" class="chip ag" data-again="${esc(h.name)}">${secById(h.sec)?.emoji || '📦'} ${esc(h.name)}</button>`).join('')}</div>` : ''}
-    ${v.trim() ? `<div class="ad-l">Goes in</div><div class="chips secs">${S.secs.map(s => `<button type="button" class="chip${s.id === cur ? ' on' : ''}" data-sec="${s.id}" style="--c:${s.color}">${s.emoji} ${esc(s.name)}</button>`).join('')}</div>` : ''}
+    ${v.trim() ? `<div class="ad-l">Goes in</div><div class="chips secs">${S.secs.filter(s => s.id !== 'unknown').map(s => `<button type="button" class="chip${s.id === cur ? ' on' : ''}" data-sec="${s.id}" style="--c:${s.color}">${s.emoji} ${esc(s.name)}</button>`).join('')}</div>` : ''}
     ${!v.trim() && !again.length ? `<div class="ad-hint">Type what you need. <b>2 milk</b> sets how many, <b>!</b> means don't forget, <b>$12</b> is about what it costs. Commas or a pasted list add several at once.</div>` : ''}
-    ${!v.trim() ? `<div class="chips"><button type="button" class="chip" id="adPasteList">📋 Paste a list</button></div>` : ''}`;
+    ${!v.trim() ? `<div class="chips"><button type="button" class="chip" id="adTalk">🎙️ Talk a list</button><button type="button" class="chip" id="adPasteList">📋 Paste a list</button></div>` : ''}`;
   const on = $('.chips.secs .chip.on', p); if (on && !calm()) on.scrollIntoView({block:'nearest', inline:'center'});
   $('#adPin').classList.toggle('on', adPinned || parsed.pin);
 }
@@ -570,7 +611,7 @@ function secByHeading(h) {
   return s ? s.id : null;
 }
 /* text -> [{name, qty, pin, est, sec, key, times}] with in-paste repeats merged */
-function parsePasteList(text, {sec = null} = {}) {
+function parsePasteList(text, {sec = null, unknown = false} = {}) {
   const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
   const out = [], byKey = new Map();
   let heading = null, cut = 0, parts = 0;
@@ -599,7 +640,7 @@ function parsePasteList(text, {sec = null} = {}) {
         continue;
       }
       if (out.length >= PASTE_MAX) { if (!cutNames.some(n => keyOf(n) === k)) { cut++; cutNames.push(p.name); } continue; }
-      const row = {...p, key:k, times:1, sec:sec || lineSec || heading || guessSec(p.name)};
+      const row = {...p, key:k, times:1, sec:sec || lineSec || heading || (unknown ? knownSec(p.name) || 'unknown' : guessSec(p.name))};
       byKey.set(k, row); out.push(row);
     }
   }
@@ -626,6 +667,7 @@ function batchUndo(before) {
     if (used) return; used = true;
     S.items = S.items.filter(i => !fresh.has(i.id));
     for (const [id, b] of bumped) { const it = itemById(id); if (it) Object.assign(it, b); }
+    tidyUnknown();
     save(); sfx('flap'); renderAll(); toast('Put back how it was', 1800);
   };
 }
@@ -640,6 +682,7 @@ function addPasted(rows, {pinAll = false} = {}) {
       if (r.pin || pinAll) it.pin = true; if (r.est && !it.est) it.est = r.est;
       added.push({item:it, dup:true}); continue;
     }
+    if (r.sec && !secById(r.sec)) ensureSec(r.sec);
     const res = addItem({name:r.name, qty:r.qty, sec:r.sec, pin:r.pin || pinAll, est:r.est, amt:r.amt});
     if (res) added.push(res);
   }
@@ -656,29 +699,31 @@ function showPasted(added, undo) {
     if (el && i < 12) slip(from, center(el), r.item.name, {delay:i * 70, dur:520, color:secById(r.item.sec)?.color});
   });
   const fresh = added.filter(r => !r.dup).length, more = added.length - fresh;
-  const msg = fresh && more ? `Added ${fresh} thing${fresh === 1 ? '' : 's'}, ${more} more of what you had` : fresh ? `Added ${fresh} thing${fresh === 1 ? '' : 's'}` : `Added more of ${more} thing${more === 1 ? '' : 's'}`;
+  const unk = added.filter(r => !r.dup && r.item.sec === 'unknown').length;
+  const msg = (fresh && more ? `Added ${fresh} thing${fresh === 1 ? '' : 's'}, ${more} more of what you had` : fresh ? `Added ${fresh} thing${fresh === 1 ? '' : 's'}` : `Added more of ${more} thing${more === 1 ? '' : 's'}`) +
+    (unk ? `. ${unk} in Unknown to sort later` : '');
   toast(msg, 6000, {label:'Undo', fn:undo});
 }
 let pasteRows = [];
-function previewPaste(text) {
-  const rows = parsePasteList(text, {sec:adSec});
-  if (!rows.length) { toast("Couldn't find anything to add in that"); return false; }
+function previewPaste(text, {voice = false} = {}) {
+  const rows = voice ? parsePasteList(spokenToLines(text), {sec:adSec, unknown:true}) : parsePasteList(text, {sec:adSec});
+  if (!rows.length) { toast(voice ? "Didn't catch anything to add. Try again?" : "Couldn't find anything to add in that"); return false; }
   const pinAll = adPinned;
   pasteRows = rows.map(r => { const st = pasteStatus(r); return {...r, st, on:st.kind === 'new'}; });
   const leftOut = rows.cut;
   const rowHTML = (r, i) => {
-    const s = secById(r.sec);
+    const s = secById(r.sec) || OPTIONAL[r.sec];
     const why = r.st.kind === 'open' ? `Already on your list${r.st.item.qty > 1 ? ` (×${r.st.item.qty})` : ''}${r.st.item.note ? ` (${esc(r.st.item.note)})` : ''}. Tick to add ${r.amt ? esc(r.amt) : r.qty} more.`
       : r.st.kind === 'basket' ? 'Already in your basket. Tick to get it again.'
-      : `${r.amt ? esc(r.amt) + ' · ' : ''}${s ? s.emoji + ' ' + esc(s.name) : ''}${r.times > 1 ? ` · listed ${r.times} times` : ''}`;
+      : `${r.amt ? esc(r.amt) + ' · ' : ''}${s ? s.emoji + ' ' + esc(s.name) : ''}${r.sec === 'unknown' ? ', sort it later' : ''}${r.times > 1 ? ` · ${voice ? 'said' : 'listed'} ${r.times} times` : ''}`;
     return `<label class="pv-row${r.on ? ' on' : ''}${r.st.kind !== 'new' ? ' dup' : ''}"><input type="checkbox" data-pv="${i}"${r.on ? ' checked' : ''}>
       <span class="pv-t"><b>${esc(r.name)}${r.qty > 1 ? ` <i>×${r.qty}</i>` : ''}${r.pin || pinAll ? ' 📌' : ''}${r.est ? ` <i>${fmt(r.est)}</i>` : ''}</b><small>${why}</small></span></label>`;
   };
-  const sh = openSheet(`<h2>Add from what you pasted</h2>
-    <p class="small muted">One line per thing. Untick anything you don't want.${adSec ? ` Everything goes in ${esc(secById(adSec)?.name || '')}.` : ''}</p>
+  const sh = openSheet(`<h2>${voice ? 'Here\'s what I heard' : 'Add from what you pasted'}</h2>
+    <p class="small muted">${voice ? 'One line per thing. Untick anything that came out wrong.' : 'One line per thing. Untick anything you don\'t want.'}${adSec ? ` Everything goes in ${esc(secById(adSec)?.name || '')}.` : ''}</p>
     <div class="pv-tools"><button type="button" class="chip" data-pv-all="1">Tick all</button><button type="button" class="chip" data-pv-all="0">Untick all</button></div>
     <div class="pv-list">${pasteRows.map(rowHTML).join('')}</div>
-    ${rows.cut ? `<p class="small pv-cut">Only the first ${PASTE_MAX} different things fit in one paste. Left out (${rows.cut}): ${esc(rows.cutNames.slice(0, 8).join(', '))}${rows.cut > 8 ? `, and ${rows.cut - 8} more` : ''}. Paste those again after adding these.</p>` : ''}
+    ${rows.cut ? `<p class="small pv-cut">Only the first ${PASTE_MAX} different things fit in one go. Left out (${rows.cut}): ${esc(rows.cutNames.slice(0, 8).join(', '))}${rows.cut > 8 ? `, and ${rows.cut - 8} more` : ''}. ${voice ? 'Say' : 'Paste'} those again after adding these.</p>` : ''}
     <div class="row gap"><button type="button" class="btn ghost" data-a="close">Cancel</button><button type="button" class="btn" id="pvGo"></button></div>`);
   const count = () => {
     const n = pasteRows.filter(r => r.on).length, b = $('#pvGo', sh);
@@ -696,7 +741,7 @@ function previewPaste(text) {
       const pick = pasteRows.filter(r => r.on); if (!pick.length) return;
       const {added, undo} = addPasted(pick, {pinAll});
       adIn().value = ''; adSec = null; adPinned = false; pasteRows = [];
-      closeSheet().then(() => { showPasted(added, undo); if (leftOut) setTimeout(() => toast(`${leftOut} more weren't added. Paste them again.`, 4000), 6200); });
+      closeSheet().then(() => { showPasted(added, undo); if (leftOut) setTimeout(() => toast(`${leftOut} more weren't added. ${voice ? 'Say' : 'Paste'} them again.`, 4000), 6200); });
     }
   };
   return true;
@@ -713,6 +758,100 @@ function pasteBox() {
     closeSheet().then(() => previewPaste(v));
   };
   setTimeout(() => $('#pbIn', sh)?.focus(), 250);
+}
+/* ---------------- talking a list ----------------
+   Say a bunch of things at once. Basket splits them up, keeps amounts like "2 lb",
+   sorts what it knows with its own word list (no internet needed for sorting)
+   and puts anything it doesn't know in Unknown to sort later. */
+const KEEP_AND = ['mac and cheese', 'macaroni and cheese', 'salt and pepper', 'peanut butter and jelly', 'half and half', 'chips and salsa', 'chips and dip',
+  'rice and beans', 'beans and rice', 'pb and j', 'fish and chips', 'cookies and cream', 'sweet and sour', 'cheese and crackers', 'pork and beans', 'spaghetti and meatballs', 'shampoo and conditioner'];
+const NUMS = {one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15,
+  sixteen:16, seventeen:17, eighteen:18, nineteen:19, twenty:20, 'a couple of':2, 'a couple':2, 'couple of':2, 'a pair of':2};
+const NUM_RE = new RegExp(`^(${Object.keys(NUMS).sort((a, b) => b.length - a.length).join('|')})\\b\\s*`, 'i');
+const FILLER = /^(?:(?:okay|ok|um+|uh+|hmm+|so|oh|alright|all right|yeah|well|let'?s see|let me see|and|also|plus|then|maybe|like)\b[\s,]*)+/i;
+const LEAD = /^(?:(?:i|we)\s+(?:also\s+|still\s+)?(?:need|want|gotta get|got to get|have to get|should get|are out of|ran out of|are low on)|(?:we're|were|we are|i'm|im|i am)\s+(?:out of|low on|almost out of|running low on)|out of|low on|running low on|(?:we\s+|i\s+)?need(?:\s+to\s+(?:get|buy|grab|pick up))?|get|grab|buy|pick up|add|put|there'?s no)\b\s*/i;
+const TAIL = /\s*\b(?:please|too|as well|again|on the list|to the list|for the house|for the week|if they have it|or something)\s*$/i;
+const ARTICLE = new RegExp(`^(?:some|any|more|another|the|a|an)\\s+(?!(?:${Object.keys(UNITS).join('|')}|dozen|couple|pair)\\b)`, 'i');
+function spokenToLines(text) {
+  let t = String(text || '').replace(/\r\n?/g, '\n');
+  /* foods with "and" in their name stay together */
+  for (const p of KEEP_AND) t = t.replace(new RegExp('\\b' + p.split(' and ').join('\\s+(?:and|&|n)\\s+') + '\\b', 'gi'), m => m.replace(/\s+(?:and|&|n)\s+/gi, '\u0001'));
+  t = t.replace(/(\d)\.(\d)/g, '$1\u0002$2');
+  const parts = t.split(/\s*(?:[\n,;?.]+|\s&\s|\b(?:and\s+then|and\s+also|oh\s+and|and|also|plus|then|next)\b)\s*/i);
+  const out = [];
+  for (let p of parts) {
+    p = (p || '').replace(/\u0001/g, ' and ').replace(/\u0002/g, '.').trim();
+    if (!p) continue;
+    let pin = false;
+    for (let n = 0; n < 4; n++) {
+      const was = p;
+      if (/^don'?t forget(?:\s+(?:about|the))?\b/i.test(p)) { pin = true; p = p.replace(/^don'?t forget(?:\s+(?:about|the))?\b\s*/i, ''); }
+      p = p.replace(FILLER, '').replace(LEAD, '').replace(TAIL, '').replace(ARTICLE, '').trim();
+      if (p === was) break;
+    }
+    /* "two pounds of ground beef" -> "2 pounds of ground beef"; "half a gallon of milk" -> "1/2 gal milk" */
+    p = p.replace(NUM_RE, m => NUMS[m.trim().toLowerCase()] + ' ');
+    p = p.replace(/^half\s+(?:a\s+|of\s+a\s+)?(gallon|pound|dozen|lb|gal)\b(?:\s+of)?/i, (m, u) => `1/2 ${u}`);
+    p = p.replace(/^(?:a\s+)?gallon\s+of\s+/i, '1 gal ').replace(/^(?:a\s+)?pound\s+of\s+/i, '1 lb ');
+    p = p.replace(/^(\d{1,2})\s+(?:packs?|bags?|boxes|cans?|bottles?|jars?)\s+of\s+/i, '$1 ');
+    p = p.replace(/[.\s]+$/, '').trim();
+    if (!p || /^(?:that'?s it|that'?s all|done|nothing|stop)$/i.test(p)) continue;
+    out.push(pin ? p + '!' : p);
+  }
+  return out.join('\n');
+}
+const SpeechRec = () => window.SpeechRecognition || window.webkitSpeechRecognition || null;
+function talkSheet() {
+  const SR = SpeechRec();
+  let rec = null, listening = false, stopped = false, restarts = 0;
+  const sh = openSheet(`<h2>🎙️ Talk a list</h2>
+    <p class="small muted">Say everything you need, like "milk, two pounds of ground beef, paper towels and a clay bar". Pause or say "and" between things. Anything Basket doesn't know goes in ❔ Unknown, to sort later.</p>
+    ${SR ? `<button type="button" class="btn talk-mic" id="tkMic"><span class="tk-dot"></span><b>Start talking</b></button>` : ''}
+    <p class="small tk-help" id="tkHelp">${SR ? 'Or tap the box and use the 🎤 on your keyboard.' : 'Tap the box, then tap the 🎤 on your keyboard and talk. Tap Sort it when you\'re done.'}</p>
+    <textarea id="tkIn" rows="6" spellcheck="false" autocapitalize="sentences" aria-label="What you said" placeholder="Milk, eggs, 2 pounds of ground beef, clay bar…"></textarea>
+    <p class="small muted tk-live" id="tkLive" aria-live="polite"></p>
+    <div class="row gap"><button type="button" class="btn ghost" data-a="close">Cancel</button><button type="button" class="btn" id="tkGo">Sort it</button></div>`, {onClose:() => stop()});
+  const ta = $('#tkIn', sh), live = $('#tkLive', sh), mic = $('#tkMic', sh), help = $('#tkHelp', sh);
+  const show = () => { if (!mic) return; mic.classList.toggle('on', listening); $('b', mic).textContent = listening ? 'Listening… tap to stop' : 'Start talking'; };
+  const append = said => { said = String(said || '').trim(); if (!said) return; ta.value = ta.value.replace(/\s+$/, '') + (ta.value.trim() ? '\n' : '') + said; };
+  const noMic = msg => { stopped = true; listening = false; if (mic) mic.hidden = true; help.textContent = msg; ta.focus(); };
+  function stop() {
+    stopped = true;
+    if (rec && listening) { try { rec.stop(); } catch (e) {} }
+    listening = false; show();
+  }
+  function start() {
+    if (!SR) return;
+    try {
+      rec = new SR();
+      rec.lang = navigator.language || 'en-US'; rec.continuous = true; rec.interimResults = true;
+      rec.onresult = e => {
+        let interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const r = e.results[i];
+          if (r.isFinal) append(r[0].transcript); else interim += r[0].transcript;
+        }
+        live.textContent = interim;
+      };
+      rec.onerror = e => {
+        if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(e.error)) noMic('The mic isn\'t available here. Tap the box and use the 🎤 on your keyboard instead.');
+      };
+      rec.onend = () => {
+        /* a phone stops listening after a quiet moment; keep going until you tap stop */
+        if (!stopped && sheetOpen && restarts < 30) { restarts++; try { rec.start(); return; } catch (e) {} }
+        listening = false; live.textContent = ''; show();
+      };
+      stopped = false; rec.start(); listening = true; show(); sfx('pop');
+    } catch (e) { noMic('The mic isn\'t available here. Tap the box and use the 🎤 on your keyboard instead.'); }
+  }
+  if (mic) mic.onclick = () => { if (listening) { stop(); sfx('tap'); } else start(); };
+  $('#tkGo', sh).onclick = () => {
+    const extra = live.textContent;
+    stop(); if (extra) append(extra);
+    const v = ta.value; if (!v.trim()) { ta.focus(); toast('Say or type a few things first'); return; }
+    closeSheet().then(() => previewPaste(v, {voice:true}));
+  };
+  if (!SR) setTimeout(() => ta.focus(), 250);
 }
 function onAdPaste(e) {
   const text = e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
@@ -747,6 +886,7 @@ function placeAdder() {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'adGo') { commitAdd(); return; }
     if (b.id === 'adPasteList') { pasteBox(); return; }
+    if (b.id === 'adTalk') { talkSheet(); return; }
     if (b.id === 'adPin') { adPinned = !adPinned; sfx('tap'); renderAdPanel(); if (!calm()) cls(b, 'spin', 500); inp.focus(); return; }
     if (b.dataset.again != null) { inp.value = b.dataset.again; adSec = null; commitAdd(); return; }
     if (b.dataset.sec) { adSec = b.dataset.sec; sfx('tap'); renderAdPanel(); inp.focus(); }
@@ -825,7 +965,7 @@ function editItem(id) {
       const name = $('#eName', sh).value.trim(); if (!name) { cls($('#eName', sh), 'shake', 500); sfx('error'); return; }
       if (d.sec !== it.sec) learnSec(name, d.sec);
       Object.assign(it, {name:cap1(name).slice(0, 80), qty:d.qty, sec:d.sec, due:d.due, pin:d.pin, note:$('#eNote', sh).value.trim().slice(0, 120), est:parseMoney($('#eEst', sh).value)});
-      save(); closeSheet(); renderAll(); sfx('paper'); return;
+      tidyUnknown(); save(); closeSheet(); renderAll(); sfx('paper'); return;
     }
     if (a === 'got') { closeSheet().then(() => { const el = $(`.view.active .it[data-id="${id}"]`); if (view === 'list') checkOff(id, el); else { setDone(id, true); sfx('thunk'); renderAll(); } }); return; }
     if (a === 'del') { const gone = removeItem(id); closeSheet(); renderAll(); sfx('flap'); toast(`Removed ${gone.name}`, 2600, {label:'Undo', fn:() => { S.items.push(gone); save(); renderAll(); }}); }
@@ -843,6 +983,24 @@ function basketSheet() {
     const r = e.target.closest('.it');
     if (r) { setDone(r.dataset.id, false); sfx('pop'); r.classList.add('leaving'); setTimeout(() => { renderAll(); if (!doneItems().length) closeSheet(); else basketSheet(); }, calm() ? 0 : 220); return; }
     if (e.target.closest('[data-a="away"]')) doPutAway();
+  };
+}
+/* Unknown: tap where each one goes. Basket learns it, so it knows next time. */
+function sortSheet() {
+  const list = sortItems(openItems().filter(i => i.sec === 'unknown'));
+  if (!list.length) { tidyUnknown(); save(); closeSheet(); renderAll(); return; }
+  const targets = S.secs.filter(s => s.id !== 'unknown');
+  const sh = openSheet(`<h2>❔ Sort these</h2><p class="small muted">Tap where each one goes. Basket remembers for next time.</p>
+    <div class="sort-list">${list.map(it => `<div class="sort-row" data-id="${it.id}"><b>${esc(it.name)}${it.qty > 1 ? ` <i>×${it.qty}</i>` : ''}${it.note ? ` <small>${esc(it.note)}</small>` : ''}</b>
+      <div class="chips wrap">${targets.map(s => `<button type="button" class="chip" data-to="${s.id}" style="--c:${s.color}">${s.emoji} ${esc(s.name)}</button>`).join('')}</div></div>`).join('')}</div>
+    <button type="button" class="btn ghost" data-a="close">Leave the rest for later</button>`);
+  sh.onclick = e => {
+    const b = e.target.closest('[data-to]'); if (!b) return;
+    const row = b.closest('.sort-row'), it = itemById(row.dataset.id); if (!it || !secById(b.dataset.to)) return;
+    it.sec = b.dataset.to; learnSec(it.name, it.sec); if (!it.due) it.due = dueFor(it.sec);
+    sfx('paper');
+    if (!openItems().some(i => i.sec === 'unknown')) { tidyUnknown(); save(); closeSheet(); renderAll(); toast('All sorted ✨'); return; }
+    save(); row.remove(); renderAll();
   };
 }
 async function doPutAway() {
@@ -863,6 +1021,7 @@ $('#view-list').addEventListener('click', e => {
   const pad = b.closest('.pad');
   if (b.dataset.a === 'fold' && pad) { const s = pad.dataset.sec; collapsed.has(s) ? collapsed.delete(s) : collapsed.add(s); pad.classList.toggle('shut'); sfx('flap'); return; }
   if (b.dataset.a === 'addto' && pad) { quickAddTo(pad.dataset.sec); return; }
+  if (b.dataset.a === 'sort') { sortSheet(); return; }
   if (b.dataset.sec) quickAddTo(b.dataset.sec);
 });
 
@@ -1418,5 +1577,6 @@ function closeShelf() {
 })();
 
 // tiny hook for tests
-window.__basket = {get S() { return S; }, set S(v) { S = v; }, parseEntry, guessSec, addItem, setDone, removeItem, putAway, buyAgain, planMeal, mealStatus, mealLine, get lastPlan() { return lastPlan; }, normalize, listText, renderAll, setView, checkOff, commitAdd, parsePasteList, previewPaste, addPasted, pasteBox, applyLook, openShelf, closeShelf, VERSION};
+window.__basket = {get S() { return S; }, set S(v) { S = v; }, parseEntry, guessSec, addItem, setDone, removeItem, putAway, buyAgain, planMeal, mealStatus, mealLine, get lastPlan() { return lastPlan; }, normalize, listText, renderAll, setView, checkOff, commitAdd, parsePasteList, previewPaste, addPasted, pasteBox, applyLook, openShelf, closeShelf,
+  knownSec, ensureSec, spokenToLines, talkSheet, sortSheet, VERSION};
 })();
