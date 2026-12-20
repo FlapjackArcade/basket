@@ -2,7 +2,7 @@
    No accounts, no servers. Data stays in this browser (IndexedDB with a localStorage copy). */
 (() => {
 'use strict';
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const STORE_KEY = 'basket-state';
 const DB_NAME = 'basket-app';
 
@@ -97,6 +97,8 @@ const OPTIONAL = {
   unknown:{id:'unknown', name:'Unknown', emoji:'❔', color:'#d9d2c3', due:0, first:true},
   /* things to buy for the move: kept off the weekly shopping trip and the budget estimate unless you turn them on */
   moving:{id:'moving', name:'Moving', emoji:'🚚', color:'#b6e86f', due:0, skipShop:true},
+  /* only comes back if it was removed and Home Base sends supplies */
+  detailing:{...SECTIONS.find(x => x.id === 'detailing')},
 };
 function ensureSec(id) {
   if (secById(id)) return true;
@@ -139,7 +141,7 @@ const GUESS = (() => {
 
 /* ---------------- state ---------------- */
 function blank() {
-  return {v:1, items:[], secs:SECTIONS.map(s => ({...s})), hist:{}, learn:{}, plan:{}, lib:{}, receipts:[],
+  return {v:1, items:[], secs:SECTIONS.map(s => ({...s})), hist:{}, learn:{}, plan:{}, lib:{}, receipts:[], hbLinks:{}, hbSeen:[],
     settings:{sound:true, motion:'full', theme:'kraft', mode:'auto', simple:false, shopSkip:[]},
     created:Date.now(), updatedAt:Date.now()};
 }
@@ -162,6 +164,9 @@ function normalize(o) {
     Number.isSafeInteger(src.revision) && src.revision > 0
     ? {planId:src.planId, revision:src.revision} : null;
   S2.move = cleanMove(S2.move);
+  S2.hbLinks = S2.hbLinks && typeof S2.hbLinks === 'object' && !Array.isArray(S2.hbLinks)
+    ? Object.fromEntries(Object.entries(S2.hbLinks).filter(([k, v]) => /^[a-z0-9_-]{1,64}$/.test(k) && typeof v === 'string').slice(-300)) : {};
+  S2.hbSeen = (Array.isArray(S2.hbSeen) ? S2.hbSeen : []).filter(x => typeof x === 'string').slice(-50);
   S2.receipts = (Array.isArray(S2.receipts) ? S2.receipts : []).filter(r => r && r.format === 'flapjack-handoff' && r.kind === 'basket.receipt' && r.data).slice(-50);
   /* meal plans older than a week drop off; saved meals stay */
   const old = addDays(today(), -7);
@@ -771,7 +776,7 @@ function pasteBox() {
   sh.onclick = e => {
     if (!e.target.closest('#pbGo')) return;
     const v = $('#pbIn', sh).value; if (!v.trim()) { $('#pbIn', sh).focus(); return; }
-    closeSheet().then(() => previewPaste(v));
+    closeSheet().then(() => looksLikeSupplies(v) ? previewSupplies(v) : previewPaste(v));
   };
   setTimeout(() => $('#pbIn', sh)?.focus(), 250);
 }
@@ -872,6 +877,7 @@ function talkSheet() {
 function onAdPaste(e) {
   const text = e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
   if (!text) return;
+  if (looksLikeSupplies(text)) { e.preventDefault(); previewSupplies(text); return; }
   /* one thing pasted: let the box take it as usual */
   /* decided before repeats merge: two lines of "Milk" are still a list and get the preview */
   const found = parsePasteList(text);
@@ -1361,6 +1367,82 @@ function receiptSheet() {
     if (b.dataset.a === 'away') doPutAway();
   };
 }
+/* ---------------- detailing supplies from Home Base ----------------
+   Home Base sends what's low (round 2 contract B, homebase.supplies). Each one lands in Detailing,
+   reusing the row already there: the count becomes the larger of the two, never both added together. */
+const looksLikeSupplies = text => /^\s*\ufeff?\s*\{/.test(text) && /homebase\.supplies/.test(text);
+function supplyRows(text) {
+  const r = FlapjackHandoffLite.read(text, 'homebase.supplies');
+  return {id:r.id, asOf:r.data.asOf, skipped:r.data.skipped, rows:r.data.items.map(x => {
+    const linked = itemById(S.hbLinks[x.key]);
+    const open = linked && !linked.done ? linked : openByKey(keyOf(x.name));
+    const inBasket = !open && ((linked && linked.done) || S.items.some(i => i.done && keyOf(i.name) === keyOf(x.name)));
+    const kind = open ? 'open' : inBasket ? 'basket' : 'new';
+    const changes = kind === 'new' || (kind === 'open' && (x.need > open.qty || (x.level === 'out' && !open.pin) || (x.amount && !String(open.note).includes(x.amount)) || (x.estCents && !open.est)));
+    return {...x, kind, item:open || null, on:kind === 'new' || (kind === 'open' && changes), changes};
+  })};
+}
+function applySupplies(pack) {
+  const before = batchMark(), links = {...S.hbLinks}, seen = S.hbSeen.slice(), secsBefore = S.secs.length;
+  ensureSec('detailing');
+  let added = 0, updated = 0;
+  for (const r of pack.rows.filter(x => x.on)) {
+    if (r.kind === 'basket') continue;
+    if (r.kind === 'open' && r.item && itemById(r.item.id)) {
+      const it = r.item;
+      it.qty = clamp(Math.max(it.qty, r.need), 1, 99);
+      if (r.amount && !String(it.note).includes(r.amount)) it.note = noteWithAmt(it.note, r.amount);
+      if (r.estCents && !it.est) it.est = r.estCents;
+      if (r.level === 'out') it.pin = true;
+      S.hbLinks[r.key] = it.id; updated++; continue;
+    }
+    const note = [r.amount, r.note].filter(Boolean).join(', ');
+    const res = addItem({name:r.name, qty:r.need, sec:'detailing', est:r.estCents, note, pin:r.level === 'out'});
+    if (res) { S.hbLinks[r.key] = res.item.id; if (res.dup) updated++; else added++; }
+  }
+  S.hbSeen = S.hbSeen.concat(pack.id).slice(-50);
+  save();
+  const undoItems = batchUndo(before);
+  let used = false;
+  const undo = () => { if (used) return; used = true; S.hbLinks = links; S.hbSeen = seen; if (S.secs.length > secsBefore && !S.items.some(i => i.sec === 'detailing')) S.secs = S.secs.filter(s => s.id !== 'detailing'); undoItems(); };
+  return {added, updated, undo};
+}
+function previewSupplies(text) {
+  let pack;
+  try { pack = supplyRows(text); } catch (e) { sfx('error'); toast(e.message, 3600); return false; }
+  if (S.hbSeen.includes(pack.id)) { toast('You already added this supplies list. Nothing changed.', 3200); return false; }
+  const why = r => r.kind === 'basket' ? 'Already in your basket' : r.kind === 'open'
+    ? (r.changes ? `On your list ×${r.item.qty}. ${r.need > r.item.qty ? `Becomes ×${r.need}.` : 'Gets the size and price.'}` : `Already on your list ×${r.item.qty}`)
+    : `${r.level === 'out' ? 'Out · ' : 'Low · '}need ${r.need}${r.amount ? ` · ${esc(r.amount)}` : ''}${r.estCents ? ` · about ${fmt(r.estCents)} each` : ''}`;
+  const sh = openSheet(`<h2>🚗 Supplies from Home Base</h2>
+    <p class="small muted">Low on ${pack.rows.length} thing${pack.rows.length === 1 ? '' : 's'} as of ${monDay(pack.asOf)}. They go in Detailing. Things already on your list aren't doubled.</p>
+    <div class="pv-list">${pack.rows.map((r, i) => `<label class="pv-row${r.on ? ' on' : ''}${r.kind !== 'new' ? ' dup' : ''}"><input type="checkbox" data-sp="${i}"${r.on ? ' checked' : ''}${r.kind === 'basket' || (r.kind === 'open' && !r.changes) ? ' disabled' : ''}>
+      <span class="pv-t"><b>${esc(r.name)}${r.need > 1 ? ` <i>×${r.need}</i>` : ''}${r.level === 'out' ? ' 📌' : ''}</b><small>${why(r)}</small></span></label>`).join('')}</div>
+    ${pack.skipped ? `<p class="small pv-cut">${pack.skipped} line${pack.skipped === 1 ? '' : 's'} in the file couldn't be read and were left out.</p>` : ''}
+    <div class="row gap"><button type="button" class="btn ghost" data-a="close">Cancel</button><button type="button" class="btn" id="spGo"></button></div>`);
+  const count = () => { const n = pack.rows.filter(r => r.on && r.kind !== 'basket').length, b = $('#spGo', sh); b.textContent = n ? `Add ${n} to Detailing` : 'Nothing to add'; b.disabled = !n; };
+  count();
+  sh.onchange = e => { const c = e.target.closest('[data-sp]'); if (!c) return; pack.rows[+c.dataset.sp].on = c.checked; c.closest('.pv-row').classList.toggle('on', c.checked); sfx('tap'); count(); };
+  sh.onclick = e => {
+    if (!e.target.closest('#spGo')) return;
+    const {added, updated, undo} = applySupplies(pack);
+    closeSheet().then(() => {
+      renderAll(); sfx('paper');
+      toast([added && `Added ${added} to Detailing`, updated && `updated ${updated}`].filter(Boolean).join(', ') || 'Nothing changed', 6000, {label:'Undo', fn:undo});
+    });
+  };
+  return true;
+}
+function suppliesSheet() {
+  const sh = openSheet(`<h2>🚗 Supplies from Home Base</h2>
+    <p class="small muted">In Home Base, copy or save the low supplies list. Paste it here or open the file. You'll see it before anything is added.</p>
+    <textarea id="spIn" rows="5" spellcheck="false" aria-label="Supplies list from Home Base" placeholder="Paste from Home Base"></textarea>
+    <label class="btn ghost file-btn">📂 Open a supplies file<input type="file" id="spFile" accept=".json,application/json" hidden></label>
+    <div class="row gap"><button type="button" class="btn ghost" data-a="close">Cancel</button><button type="button" class="btn" id="spPrev">Preview</button></div>`);
+  const go = v => { if (!v.trim()) { $('#spIn', sh)?.focus(); return; } closeSheet().then(() => previewSupplies(v)); };
+  $('#spFile', sh).addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; if (f.size > 65536) { toast('That file is too large for this app.'); return; } go(await f.text()); });
+  sh.onclick = e => { if (e.target.closest('#spPrev')) go($('#spIn', sh).value); };
+}
 function listText() {
   const open = openItems();
   return S.secs.map(s => {
@@ -1541,6 +1623,7 @@ function renderMore() {
       <button type="button" class="set" data-a="secs"><span>🗂️</span><b>Sections</b><i>${S.secs.length}</i></button>
       <button type="button" class="set" data-a="lib"><span>🍳</span><b>Saved meals</b><i>${libN}</i></button>
       <button type="button" class="set" data-a="hist"><span>🔁</span><b>Buy again memory</b><i>${histN}</i></button>
+      <button type="button" class="set" data-a="supplies"><span>🚗</span><b>Supplies from Home Base</b></button>
       <button type="button" class="set" data-a="move"><span>🚚</span><b>Moving</b><i>${S.move?.on ? moveLine() : 'Plan a move'}</i></button>
     </div>
     <div class="setlist">
@@ -1562,6 +1645,7 @@ $('#view-more').addEventListener('click', e => {
   else if (a === 'lib') libSheet();
   else if (a === 'hist') histSheet();
   else if (a === 'move') moveSheet();
+  else if (a === 'supplies') suppliesSheet();
   else if (a === 'motion') { S.settings.motion = calm() ? 'full' : 'calm'; document.body.classList.toggle('calm', calm()); save(); renderMore(); sfx('tap'); }
   else if (a === 'sound') { S.settings.sound = !S.settings.sound; save(); renderMore(); sfx('done'); }
   else if (a === 'backup') exportBackup();
@@ -1763,5 +1847,6 @@ function closeShelf() {
 
 // tiny hook for tests
 window.__basket = {get S() { return S; }, set S(v) { S = v; }, parseEntry, guessSec, addItem, setDone, removeItem, putAway, buyAgain, planMeal, mealStatus, mealLine, get lastPlan() { return lastPlan; }, normalize, listText, renderAll, setView, checkOff, commitAdd, parsePasteList, previewPaste, addPasted, pasteBox, applyLook, openShelf, closeShelf,
-  knownSec, ensureSec, spokenToLines, talkSheet, sortSheet, moveSheet, startMove, addPack, cleanMove, moveLine, makeReceipt, keepReceipt, receiptSheet, receiptFacts, VERSION};
+  knownSec, ensureSec, spokenToLines, talkSheet, sortSheet, moveSheet, startMove, addPack, cleanMove, moveLine, makeReceipt, keepReceipt, receiptSheet, receiptFacts,
+  supplyRows, applySupplies, previewSupplies, suppliesSheet, VERSION};
 })();
