@@ -1,6 +1,6 @@
 /* Basket service worker: keeps the app working offline and updates itself.
    Bump VERSION on every release so phones pick up the new files. */
-const VERSION = 'basket-1.2.1';
+const VERSION = 'basket-1.3.0';
 const ASSETS = ['./', 'index.html', 'app.css', 'core.js', 'app.js', 'manifest.webmanifest',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 
