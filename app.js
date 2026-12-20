@@ -2,7 +2,7 @@
    No accounts, no servers. Data stays in this browser (IndexedDB with a localStorage copy). */
 (() => {
 'use strict';
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const STORE_KEY = 'basket-state';
 const DB_NAME = 'basket-app';
 
@@ -139,7 +139,7 @@ const GUESS = (() => {
 
 /* ---------------- state ---------------- */
 function blank() {
-  return {v:1, items:[], secs:SECTIONS.map(s => ({...s})), hist:{}, learn:{}, plan:{}, lib:{},
+  return {v:1, items:[], secs:SECTIONS.map(s => ({...s})), hist:{}, learn:{}, plan:{}, lib:{}, receipts:[],
     settings:{sound:true, motion:'full', theme:'kraft', mode:'auto', simple:false, shopSkip:[]},
     created:Date.now(), updatedAt:Date.now()};
 }
@@ -162,6 +162,7 @@ function normalize(o) {
     Number.isSafeInteger(src.revision) && src.revision > 0
     ? {planId:src.planId, revision:src.revision} : null;
   S2.move = cleanMove(S2.move);
+  S2.receipts = (Array.isArray(S2.receipts) ? S2.receipts : []).filter(r => r && r.format === 'flapjack-handoff' && r.kind === 'basket.receipt' && r.data).slice(-50);
   /* meal plans older than a week drop off; saved meals stay */
   const old = addDays(today(), -7);
   Object.keys(S2.plan).forEach(d => { if (d < old) delete S2.plan[d]; });
@@ -1149,7 +1150,7 @@ function renderShop() {
       <div class="bar"><i style="width:${pct}%"></i></div>
       ${withItems.length > 1 ? `<div class="ad-l">Stops on this trip</div><div class="chips stops">${withItems.map(s => `<button type="button" class="chip${skip.has(s.id) ? '' : ' on'}" data-stop="${s.id}" style="--c:${s.color}">${s.emoji} ${esc(s.name)}</button>`).join('')}</div>` : ''}
       ${openItems().length ? '<button type="button" class="fc-launch" data-a="estimate"><span>✉️ Budget estimate</span><small>Envelopes ›</small></button>' : ''}
-      ${S.fcSource && got ? '<p class="small">After checkout, record what you paid in Envelopes and close or update the estimate there.</p>' : ''}
+      ${got ? `<button type="button" class="fc-launch" data-a="receipt"><span>🧾 Record the receipt</span><small>Envelopes ›</small></button>` : ''}
     </div>
     ${groups || `<p class="muted center">Turn on a stop above to see its list.</p>`}
     <div class="shop-foot">
@@ -1175,6 +1176,7 @@ $('#view-shop').addEventListener('click', e => {
   if (b.dataset.stop) { const k = b.dataset.stop, sk = S.settings.shopSkip, i = sk.indexOf(k); if (i >= 0) sk.splice(i, 1); else sk.push(k); save(); sfx('tap'); renderShop(); return; }
   if (b.dataset.a === 'away') { doPutAway(); return; }
   if (b.dataset.a === 'estimate') { budgetEstimate(); return; }
+  if (b.dataset.a === 'receipt') { receiptSheet(); return; }
   if (b.dataset.a === 'share') shareList();
 });
 
@@ -1283,6 +1285,82 @@ function budgetEstimate() {
   preview();
 }
 
+/* ---------------- close the loop: the receipt ----------------
+   After checkout, what you actually paid goes to Envelopes in place of the estimate, so the shop counts once.
+   Only the total, the day and counts leave Basket: no item names, notes or store. Round 2 contract A (basket.receipt). */
+function receiptFacts() {
+  const got = doneItems();
+  return {lines:got.length, estimatedCents:got.reduce((a, i) => a + i.est * i.qty, 0), missing:got.filter(i => !i.est).length};
+}
+function makeReceipt({paidCents, paidOn, tie = true}, now = Date.now()) {
+  const H = window.FlapjackHandoffLite; if (!H) throw new Error('Open More and check for an update first.');
+  const f = receiptFacts();
+  if (!f.lines) throw new Error('Check off what you bought first.');
+  if (!Number.isSafeInteger(paidCents) || paidCents < 1 || paidCents > 100000000) throw new Error('Enter what you paid, like 87.43.');
+  if (!/^\d{4}-\d\d-\d\d$/.test(paidOn || '') || paidOn > dayStr(now) || paidOn < addDays(dayStr(now), -31)) throw new Error('Pick the day of the shop, up to 31 days back.');
+  const id = 'rc_' + uid(), src = tie && S.fcSource ? S.fcSource : null;
+  return H.wrap({kind:'basket.receipt', app:'basket', appVersion:VERSION, id, createdAt:new Date(now).toISOString(), data:{
+    receiptId:id, currency:'USD', paidCents, paidOn, planId:src ? src.planId : null, estimateRevision:src ? src.revision : null,
+    estimatedCents:f.estimatedCents, lines:f.lines, missing:f.missing}});
+}
+function keepReceipt(env) {
+  S.receipts = (S.receipts || []).concat(env).slice(-50);
+  /* the trip this receipt closes is finished: the next estimate starts a new plan */
+  if (env.data.planId && S.fcSource && S.fcSource.planId === env.data.planId) S.fcSource = null;
+  S.updatedAt = Date.now(); saveNow();
+}
+function receiptSheet() {
+  const f = receiptFacts();
+  if (!f.lines) { toast('Check off what you bought first'); return; }
+  const recent = (S.receipts || []).slice(-3).reverse();
+  const sh = openSheet(`<h2>🧾 Record the receipt</h2>
+    <div class="fc-slip"><div class="tr-top"><b>${f.lines} thing${f.lines === 1 ? '' : 's'} in your basket</b><span>${f.estimatedCents ? `estimated ${f.missing ? 'at least ' : 'about '}${fmt(f.estimatedCents)}` : 'no prices'}</span></div>
+      ${f.missing ? `<div class="small">${f.missing} without a price</div>` : ''}</div>
+    <div class="two"><label class="field"><span>What you paid</span><input id="rcPaid" type="text" inputmode="decimal" placeholder="0.00" autocomplete="off"></label>
+      <label class="field sm"><span>Day</span><input id="rcDay" type="date" value="${today()}" max="${today()}" min="${addDays(today(), -31)}"></label></div>
+    ${S.fcSource ? `<button type="button" class="toggle on" id="rcTie"><span>✉️</span><b>This closes the estimate you sent Envelopes</b><i></i></button>` : '<p class="small muted">No estimate was sent for this trip, so Envelopes records it as a shop on its own.</p>'}
+    <p class="small">Envelopes gets the total, the day and how many things. Names and notes stay here. It counts the shop once, even if you send it twice.</p>
+    <button class="btn" type="button" id="rcCopy">Copy for Envelopes</button>
+    <button class="btn ghost" type="button" id="rcSave">Save receipt file</button>
+    <p id="rcStatus" class="small" role="status"></p>
+    <details id="rcDetails" hidden><summary>Copy the text by hand</summary><textarea readonly id="rcManual" rows="5" spellcheck="false" aria-label="Receipt text to paste into Envelopes"></textarea></details>
+    <button class="btn ghost" type="button" data-a="away" id="rcAway" hidden>Put it all away</button>
+    ${recent.length ? `<h3>Recent receipts</h3>${recent.map(r => `<div class="rc-old"><span>${monDay(r.data.paidOn)} · ${fmt(r.data.paidCents)} · ${r.data.lines} thing${r.data.lines === 1 ? '' : 's'}</span><button type="button" class="chip" data-again="${esc(r.id)}">Copy again</button></div>`).join('')}` : ''}`);
+  let tie = !!S.fcSource, env = null;
+  const status = $('#rcStatus', sh), manual = $('#rcManual', sh), details = $('#rcDetails', sh);
+  const deliver = (e, asFile) => {
+    const text = FlapjackHandoffLite.stringify(e);
+    manual.value = text; details.hidden = false;
+    try {
+      if (asFile) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([text], {type:'application/json'}));
+        a.download = `basket-receipt-${e.data.paidOn}.json`;
+        document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 3000);
+        status.textContent = 'Saved. Open the receipt file in Envelopes.';
+      } else navigator.clipboard.writeText(text).then(() => { status.textContent = 'Copied. Paste the receipt in Envelopes.'; })
+        .catch(() => { status.textContent = 'Select and copy the text below, then paste it in Envelopes.'; details.open = true; manual.select(); });
+    } catch (err) { status.textContent = 'Select and copy the text below, then paste it in Envelopes.'; details.open = true; }
+  };
+  const send = asFile => {
+    if (!env) {
+      try { env = makeReceipt({paidCents:parseMoney($('#rcPaid', sh).value), paidOn:$('#rcDay', sh).value, tie}); }
+      catch (err) { status.textContent = err.message; sfx('error'); cls($('#rcPaid', sh), 'shake', 500); return; }
+      keepReceipt(env);
+      $('#rcPaid', sh).disabled = $('#rcDay', sh).disabled = true; const t = $('#rcTie', sh); if (t) t.disabled = true;
+      $('#rcAway', sh).hidden = false; sfx('stamp');
+    }
+    deliver(env, asFile);
+  };
+  sh.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'rcTie' && !env) { tie = !tie; b.classList.toggle('on', tie); sfx('tap'); return; }
+    if (b.id === 'rcCopy') { send(false); return; }
+    if (b.id === 'rcSave') { send(true); return; }
+    if (b.dataset.again) { const r = (S.receipts || []).find(x => x.id === b.dataset.again); if (r) { deliver(r, false); sfx('tap'); } return; }
+    if (b.dataset.a === 'away') doPutAway();
+  };
+}
 function listText() {
   const open = openItems();
   return S.secs.map(s => {
@@ -1685,5 +1763,5 @@ function closeShelf() {
 
 // tiny hook for tests
 window.__basket = {get S() { return S; }, set S(v) { S = v; }, parseEntry, guessSec, addItem, setDone, removeItem, putAway, buyAgain, planMeal, mealStatus, mealLine, get lastPlan() { return lastPlan; }, normalize, listText, renderAll, setView, checkOff, commitAdd, parsePasteList, previewPaste, addPasted, pasteBox, applyLook, openShelf, closeShelf,
-  knownSec, ensureSec, spokenToLines, talkSheet, sortSheet, moveSheet, startMove, addPack, cleanMove, moveLine, VERSION};
+  knownSec, ensureSec, spokenToLines, talkSheet, sortSheet, moveSheet, startMove, addPack, cleanMove, moveLine, makeReceipt, keepReceipt, receiptSheet, receiptFacts, VERSION};
 })();
